@@ -1,0 +1,13 @@
+{
+  "itemGroup.xaeroearth": "Example Mod Tab",
+  "block.xaeroearth.example_block": "Example Block",
+  "item.xaeroearth.example_item": "Example Item",
+
+  "xaeroearth.configuration.title": "XaeroEarth Configs",
+  "xaeroearth.configuration.section.xaeroearth.common.toml": "XaeroEarth Configs",
+  "xaeroearth.configuration.section.xaeroearth.common.toml.title": "XaeroEarth Configs",
+  "xaeroearth.configuration.items": "Item List",
+  "xaeroearth.configuration.logDirtBlock": "Log Dirt Block",
+  "xaeroearth.configuration.magicNumberIntroduction": "Magic Number Text",
+  "xaeroearth.configuration.magicNumber": "Magic Number"
+}
