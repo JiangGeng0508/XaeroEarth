@@ -8,16 +8,20 @@ import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import org.joml.Matrix4f;
 import xaero.map.gui.IRightClickableElement;
 import xaero.map.gui.dropdown.rightclick.RightClickOption;
 
 public final class MapOverlay {
+    private static final ResourceLocation ICON = ResourceLocation.fromNamespaceAndPath("xaeroearth", "textures/gui/atlas.png");
     private static final int ROAD = 0xffffc462;
     private static final int ROUTE = 0xff3ae4ff;
     private static final int PIN = 0xff65ffe1;
@@ -43,6 +47,25 @@ public final class MapOverlay {
         return atlas != null && dim != null && atlas.dimension.equals(dim.location());
     }
 
+    /** Use the free toolbar slot between Xaero's coordinate jump and dimension switch. */
+    public static Button atlasButton(Screen parent, Button dimension) {
+        var label = ClientAtlas.text("toolbar");
+        var builder = Button.builder(label, b -> {
+            ClientAtlas atlas = ClientAtlas.current();
+            if (atlas != null) atlas.open(parent);
+        }).bounds(dimension.getX(), dimension.getY() - dimension.getHeight(), dimension.getWidth(), dimension.getHeight());
+        var button = new Button(builder) {
+            @Override public void renderWidget(GuiGraphics g, int mouseX, int mouseY, float delta) {
+                int x = getX() + (getWidth() - 16) / 2;
+                int y = getY() + (getHeight() - 16) / 2 - (isHovered() ? 1 : 0);
+                if (isFocused()) g.fill(x, y, x + 16, y + 16, 0x55ffffff);
+                g.blit(ICON, x, y, 0, 0, 16, 16, 16, 16);
+            }
+        };
+        button.setTooltip(Tooltip.create(label));
+        return button;
+    }
+
     public static void options(IRightClickableElement map, List<RightClickOption> options, ResourceKey<Level> dim,
                                int x, int y, int z, double scale) {
         ClientAtlas atlas = ClientAtlas.current();
@@ -54,7 +77,6 @@ public final class MapOverlay {
                     parent -> atlas.navigate(pick.point(), pick.entry().name()));
         }
         add(map, options, "navigate_here", parent -> atlas.navigateMap(x, y, z));
-        add(map, options, "menu", atlas::open);
     }
 
     private static MapPick pick(ClientAtlas atlas, int x, int y, int z, double scale) {

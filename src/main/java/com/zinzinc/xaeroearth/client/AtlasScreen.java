@@ -28,16 +28,28 @@ final class AtlasScreen extends Screen {
     private static final int ROW = 32;
     private final ClientAtlas atlas;
     private final Screen parent;
+    private final boolean panoramas;
+    private AtlasScreen otherPage;
     private final List<Button> actions = new ArrayList<>();
     private List<Entry> rows = List.of();
-    private int left, top, wide, visible, page, pages, revision;
+    private int left, top, wide, visible, page, pages, revision, matching;
     private String draft = "", query = "";
     private boolean importing, importError;
 
-    AtlasScreen(ClientAtlas atlas, Screen parent) {
-        super(Component.literal("XaeroEarth"));
+    AtlasScreen(ClientAtlas atlas, Screen parent, boolean panoramas) {
+        super(text(panoramas ? "panoramas" : "navigation"));
         this.atlas = atlas;
         this.parent = parent;
+        this.panoramas = panoramas;
+    }
+
+    private void switchPage() {
+        // Keep each screen's search, draft name and pagination when switching tabs.
+        if (otherPage == null) {
+            otherPage = new AtlasScreen(atlas, parent, !panoramas);
+            otherPage.otherPage = this;
+        }
+        minecraft.setScreen(otherPage);
     }
 
     private Button button(int x, int y, int w, String key, Runnable action) {
@@ -55,34 +67,38 @@ final class AtlasScreen extends Screen {
 
     @Override protected void init() {
         revision = atlas.revision;
+        atlas.lastPanoramas = panoramas;
         wide = Math.min(width - 16, 448);
         visible = Math.clamp((height - 146) / ROW, 1, 9);
         left = (width - wide) / 2;
         top = (height - (138 + visible * ROW)) / 2;
         actions.clear();
-        int columns = atlas.track == null ? 3 : 4;
-        int stride = (wide - 12) / columns;
-        boolean available = atlas.ready && !importing;
-        button(8, 53, stride - 4, "capture", () -> atlas.capture(this, label("photo"))).active = available;
-        var choose = button(8 + stride, 53, stride - 4, "import", this::chooseImage);
-        choose.active = available;
-        choose.setTooltip(Tooltip.create(text("import_help")));
-        int third = 8 + 2 * stride;
-        if (atlas.track == null) {
+        button(8, 5, 88, "panoramas", this::switchPage).active = !panoramas;
+        button(100, 5, 88, "navigation", this::switchPage).active = panoramas && !importing;
+        int half = (wide - 20) / 2;
+        if (panoramas || atlas.track == null) {
             var name = input(9, 30, wide - 18, "name_hint", draft);
             name.setResponder(value -> draft = value);
-            button(third, 53, wide - 8 - third, "record", () -> {
+        }
+        if (panoramas) {
+            boolean available = atlas.ready && !importing;
+            button(8, 53, half, "capture", () -> atlas.capture(this, label("photo"))).active = available;
+            var choose = button(12 + half, 53, half, "import", this::chooseImage);
+            choose.active = available;
+            choose.setTooltip(Tooltip.create(text("import_help")));
+        } else if (atlas.track == null) {
+            button(8, 53, wide - 16, "record", () -> {
                 atlas.record(label("road"));
                 minecraft.setScreen(null);
-            }).active = available;
+            }).active = atlas.ready;
         } else {
-            button(third, 53, stride - 4, "save_road", () -> {
+            button(8, 53, half, "save_road", () -> {
                 atlas.finish(true);
                 minecraft.setScreen(null);
-            }).active = available;
-            button(third + stride, 53, wide - 8 - third - stride, "discard", () -> {
+            });
+            button(12 + half, 53, half, "discard", () -> {
                 if (atlas.track != null) confirm("discard_confirm", atlas.track.name(), () -> atlas.finish(false));
-            }).active = available;
+            });
         }
         var filter = input(wide / 2, 93, wide / 2 - 9, "filter", query);
         filter.setResponder(value -> {
@@ -91,13 +107,13 @@ final class AtlasScreen extends Screen {
             populate();
         });
         int bottom = 115 + visible * ROW;
-        if (atlas.navigation != null) button(8, bottom, 92, "stop", () -> atlas.stop("stopped"));
+        if (!panoramas && atlas.navigation != null) button(8, bottom, 92, "stop", () -> atlas.stop("stopped"));
         button(wide - 78, bottom, 70, "back", this::onClose);
         populate();
     }
 
     private String label(String kind) {
-        String value = atlas.track == null ? Entry.clean(draft) : "";
+        String value = Entry.clean(draft);
         if (!value.isEmpty()) return value;
         Point point = atlas.position();
         return text(kind).getString() + " " + point.x() + ", " + point.z();
@@ -116,7 +132,7 @@ final class AtlasScreen extends Screen {
     }
 
     @Override public void onFilesDrop(List<Path> paths) {
-        if (importing || !atlas.ready || ClientAtlas.current() != atlas || minecraft.player == null) return;
+        if (!panoramas || importing || !atlas.ready || ClientAtlas.current() != atlas || minecraft.player == null) return;
         if (paths.size() != 1 || !minecraft.player.isAlive()) {
             importError = true;
             return;
@@ -154,18 +170,19 @@ final class AtlasScreen extends Screen {
         actions.clear();
         String search = query.strip().toLowerCase(Locale.ROOT);
         var matches = atlas.entries().stream()
+                .filter(e -> e.panorama() == panoramas)
                 .filter(e -> (e.name() + " " + e.author() + " " + e.first().coords() + " " + e.last().coords())
                         .toLowerCase(Locale.ROOT).contains(search))
                 .sorted(Comparator.comparingLong(Entry::created).reversed()).toList();
-        pages = Math.max(1, (matches.size() + visible - 1) / visible);
+        matching = matches.size();
+        pages = Math.max(1, (matching + visible - 1) / visible);
         page = Math.clamp(page, 0, pages - 1);
         rows = matches.subList(page * visible, Math.min(matches.size(), (page + 1) * visible));
         for (int i = 0; i < rows.size(); i++) {
             Entry e = rows.get(i);
             int y = 120 + i * ROW;
-            if (e.panorama()) {
-                actions.add(button(wide - 141, y, 53, "view", () -> atlas.view(this, e)));
-                actions.add(button(wide - 85, y, 53, "navigate", () -> atlas.navigate(e.first(), e.name())));
+            if (panoramas) {
+                actions.add(button(wide - 105, y, 73, "view", () -> atlas.view(this, e)));
             } else {
                 actions.add(button(wide - 141, y, 53, "start", () -> atlas.navigate(e.first(), e.name())));
                 actions.add(button(wide - 85, y, 53, "end", () -> atlas.navigate(e.last(), e.name())));
@@ -206,29 +223,33 @@ final class AtlasScreen extends Screen {
         int right = left + wide;
         g.fill(0, 0, width, height, 0x8807101b);
         g.fill(left, top, right, top + 139 + visible * ROW, 0xf413202c);
-        g.fill(left, top, right, top + 2, 0xff55e4c1);
-        g.drawString(font, title, left + 9, top + 11, 0xff73f6d5);
+        int tabX = left + (panoramas ? 8 : 100);
+        g.fill(tabX, top + 25, tabX + 88, top + 27, panoramas ? 0xff55e4c1 : 0xffffc56c);
         var mode = text(atlas.shared ? "shared" : "local");
         g.drawString(font, mode, right - 9 - font.width(mode), top + 11, 0xffc5e2ed);
-        if (atlas.track != null) {
+        if (!panoramas && atlas.track != null) {
             String line = text("recording", atlas.track.name(), (int) atlas.track.length()).getString();
             g.drawString(font, font.plainSubstrByWidth(line, wide - 18), left + 9, top + 35, 0xffffb647);
         }
-        var status = text(importError ? "import_error" : importing ? "importing" : "import_hint");
-        g.drawCenteredString(font, status, width / 2, top + 78, importError ? 0xffff967e : 0xffa3bdcc);
-        g.drawString(font, text("library", atlas.entries().size()), left + 9, top + 98, 0xffcce3ee);
+        Component status;
+        if (panoramas) status = text(importError ? "import_error" : importing ? "importing" : "import_hint");
+        else if (atlas.navigation != null) status = text("route_status", atlas.navigation.name(), atlas.navigation.distance());
+        else status = text(atlas.track == null ? "navigation_hint" : "record_hint");
+        g.drawCenteredString(font, font.plainSubstrByWidth(status.getString(), wide - 12),
+                width / 2, top + 78, importError ? 0xffff967e : 0xffa3bdcc);
+        g.drawString(font, text(panoramas ? "photo_list" : "road_list", matching), left + 9, top + 98, 0xffcce3ee);
         if (rows.isEmpty()) {
-            String key = !atlas.ready ? "loading" : query.isBlank() ? "empty" : "no_match";
+            String key = !atlas.ready ? "loading" : !query.isBlank() ? "no_match" : panoramas ? "empty_photos" : "empty_roads";
             g.drawCenteredString(font, text(key), width / 2, top + 110 + visible * ROW / 2, 0xffa3bdcc);
         }
         for (int i = 0; i < rows.size(); i++) {
             Entry e = rows.get(i);
             int y = top + 114 + i * ROW;
-            boolean hover = mouseX >= left + 7 && mouseX < right - 143 && mouseY >= y && mouseY < y + ROW;
+            int available = wide - (panoramas ? 124 : 160);
+            boolean hover = mouseX >= left + 7 && mouseX < left + 17 + available && mouseY >= y && mouseY < y + ROW;
             int color = e.panorama() ? 0xff71e7cf : 0xffffc56c;
             g.fill(left + 6, y, right - 6, y + 30, hover ? 0xff334e60 : 0xff223644);
             g.fill(left + 6, y, left + 9, y + 30, color);
-            int available = wide - 160;
             g.drawString(font, font.plainSubstrByWidth(e.name(), available), left + 14, y + 5, color);
             String detail = e.author() + " · " + (e.panorama() ? e.first().coords() : text("blocks", (int) e.length()).getString());
             g.drawString(font, font.plainSubstrByWidth(detail, available), left + 14, y + 17, 0xffb5cfdb);

@@ -41,6 +41,7 @@ public final class ClientAtlas {
     private int samples;
     int revision;
     boolean ready;
+    boolean lastPanoramas = true;
     Track track;
     Navigation navigation;
 
@@ -191,7 +192,7 @@ public final class ClientAtlas {
     }
 
     public void open(Screen parent) {
-        mc.setScreen(new AtlasScreen(this, parent));
+        mc.setScreen(new AtlasScreen(this, parent, lastPanoramas && track == null && navigation == null));
     }
 
     public void view(Screen parent, Entry entry) {
