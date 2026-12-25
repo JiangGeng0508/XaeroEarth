@@ -24,8 +24,8 @@ class PanoramaLinksTest {
         assertEquals(200, visible.getFirst().x());
         assertEquals(128, visible.getFirst().y());
         assertEquals(west, links.visible(90, 0, 90, 400, 240).getFirst().link().entry());
-        assertEquals(west, links.ahead(-270).entry());
-        assertNull(links.ahead(-90));
+        assertEquals(west, links.visible(-270, 0, 90, 400, 240).getFirst().link().entry());
+        assertTrue(links.visible(-90, 0, 90, 400, 240).isEmpty());
     }
 
     @Test void nearestMarkerWinsWhenAlignedAndBranchesStayClickable() {
@@ -43,8 +43,7 @@ class PanoramaLinksTest {
         var zoomed = links.visible(0, 0, 30, 400, 240);
         assertEquals(List.of(near, far), zoomed.stream().map(m -> m.link().entry()).toList());
         assertTrue(zoomed.getFirst().y() - zoomed.getLast().y() > PanoramaLinks.HEIGHT);
-        assertEquals(near, links.ahead(0).entry());
-        assertEquals(right, links.ahead(40).entry());
+        assertEquals(right, links.visible(40, 0, 30, 400, 240).getFirst().link().entry());
     }
 
     @Test void pitchCanRevealAnElevatedView() {

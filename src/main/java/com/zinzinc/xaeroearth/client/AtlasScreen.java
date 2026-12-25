@@ -107,6 +107,9 @@ final class AtlasScreen extends Screen {
             populate();
         });
         int bottom = 115 + visible * ROW;
+        if (panoramas) {
+            button(8, bottom, 92, "settings", () -> minecraft.setScreen(new SettingsScreen(this))).active = !importing;
+        }
         if (!panoramas && atlas.navigation != null) button(8, bottom, 92, "stop", () -> atlas.stop("stopped"));
         button(wide - 78, bottom, 70, "back", this::onClose);
         populate();

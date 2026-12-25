@@ -45,6 +45,15 @@ class PacketCodecTest {
         }
     }
 
+    @Test void drawingPacketIsBoundedAndKeepsItsVertices() {
+        var vertices = Collections.nCopies(DrawnRoad.MAX_VERTICES, anchor);
+        var draw = new DrawRoad(dim, name, vertices);
+        assertEquals(draw, roundTrip(DrawRoad.CODEC, draw, 32767));
+        var oversized = new DrawRoad(dim, name, Collections.nCopies(DrawnRoad.MAX_VERTICES + 1, anchor));
+        assertThrows(DecoderException.class, () -> roundTrip(DrawRoad.CODEC, oversized, 32767));
+        assertThrows(DecoderException.class, () -> roundTrip(DrawRoad.CODEC, new DrawRoad(dim, name, List.of(anchor)), 32767));
+    }
+
     @Test void maximumAtlasSnapshotFitsClientboundPayloadAndPreservesAllCoordinates() {
         var entries = new ArrayList<Entry>();
         int left = AtlasStore.MAX_SAMPLES;

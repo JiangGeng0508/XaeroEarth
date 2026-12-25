@@ -93,6 +93,17 @@ class RoadGraphTest {
         assertEquals(16, east.length());
     }
 
+    @Test void passingTheLookaheadWindowAtACornerDoesNotPointBackwards() {
+        var corner = p(27, 0);
+        var road = road(p(0, 0), p(3, 0), p(6, 0), p(9, 0), p(12, 0), p(15, 0),
+                p(18, 0), p(21, 0), p(24, 0), corner, p(27, 6), p(27, 12));
+        var nav = new Navigation(new RoadGraph(List.of(road)), road.first(), road.last(), "South");
+        nav.update(corner);
+        assertEquals(corner, nav.roadAhead().getFirst());
+        assertEquals(p(27, 6), nav.target());
+        assertEquals(12, nav.distance());
+    }
+
     @Test void movingBetweenSamplesNeverIncreasesDistance() {
         var graph = new RoadGraph(List.of(road(p(0, 0), p(0, 2), p(0, 4), p(0, 6), p(0, 8))));
         var nav = new Navigation(graph, p(0, 0), p(0, 8), "Town");
@@ -140,12 +151,15 @@ class RoadGraphTest {
     @Test void approachingFromFarOffRoadKeepsTheAccessPointAndThenJoins() {
         var graph = new RoadGraph(List.of(road(p(0, 0), p(0, 4), p(0, 8))));
         var nav = new Navigation(graph, p(-60, 0), p(0, 8), "Station");
-        for (int i = 60; i >= 4; i--) {
+        for (int i = 60; i > 8; i--) {
             nav.update(p(-i, 0));
             assertEquals(Navigation.Instruction.JOIN, nav.instruction());
             assertEquals(p(0, 0), nav.target());
             assertEquals(i + 8, nav.distance());
         }
+        nav.update(p(-8, 0));
+        assertEquals(Navigation.Instruction.STRAIGHT, nav.instruction());
+        assertTrue(nav.target().z() > 0);
         nav.update(p(0, 0));
         assertEquals(Navigation.Instruction.STRAIGHT, nav.instruction());
     }

@@ -14,6 +14,10 @@ Record roads, share 360° views and follow routes in Xaero's World Map.
 [[mixins]]
 config="xaeroearth.mixins.json"
 
+[[mixins]]
+config="xaeroearth.minimap.mixins.json"
+requiredMods=["xaerominimap"]
+
 [[dependencies.${mod_id}]]
 modId="neoforge"
 type="required"

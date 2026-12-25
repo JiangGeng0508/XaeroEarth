@@ -10,7 +10,7 @@ public final class PanoramaLinks {
     public static final int LIMIT = 4;
     public static final int WIDTH = 54;
     public static final int HEIGHT = 18;
-    public record Link(Entry entry, double distance, double bearing) {}
+    public record Link(Entry entry, double distance) {}
     public record Marker(Link link, int x, int y) {}
     private final Point origin;
     private final List<Link> links = new ArrayList<>();
@@ -21,25 +21,10 @@ public final class PanoramaLinks {
             if (!candidate.panorama()) continue;
             double distance = origin.distance(candidate.first());
             if (distance > 128 || distance < 1) continue;
-            links.add(new Link(candidate, distance, origin.bearing(candidate.first())));
+            links.add(new Link(candidate, distance));
         }
         links.sort(Comparator.comparingDouble(Link::distance)
                 .thenComparing(Comparator.comparingLong((Link l) -> l.entry.created()).reversed()));
-    }
-
-    public Link ahead(float yaw) {
-        Link best = null;
-        double score = Double.POSITIVE_INFINITY;
-        for (Link link : links) {
-            double angle = Math.abs(Math.IEEEremainder(link.bearing - yaw, 360));
-            if (angle > 65) continue;
-            double cost = link.distance * (1 + angle / 30);
-            if (cost < score) {
-                score = cost;
-                best = link;
-            }
-        }
-        return best;
     }
 
     public List<Marker> visible(float yaw, float pitch, float fov, int width, int height) {

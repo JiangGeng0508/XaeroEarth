@@ -27,6 +27,8 @@ final class PanoramaTexture implements AutoCloseable {
             {-1, 1, 1,  -1, 1,-1,   1, 1,-1,   1, 1, 1}
     };
     private final ResourceLocation texture;
+    private final DynamicTexture dynamic;
+    private boolean filter;
 
     PanoramaTexture(BufferedImage image) {
         var pixels = new NativeImage(Photos.WIDTH, Photos.HEIGHT, false);
@@ -35,12 +37,18 @@ final class PanoramaTexture implements AutoCloseable {
                 pixels.setPixelRGBA(x, y, Capture.swapRedBlue(image.getRGB(x, y)));
             }
         }
-        var dynamic = new DynamicTexture(pixels);
-        dynamic.setFilter(true, false);
+        dynamic = new DynamicTexture(pixels);
+        filter = ClientSettings.current().panoramaFilter();
+        dynamic.setFilter(filter, false);
         texture = Minecraft.getInstance().getTextureManager().register("xaeroearth/view", dynamic);
     }
 
     void draw(float yaw, float pitch, float fov) {
+        boolean requestedFilter = ClientSettings.current().panoramaFilter();
+        if (requestedFilter != filter) {
+            filter = requestedFilter;
+            dynamic.setFilter(filter, false);
+        }
         var window = Minecraft.getInstance().getWindow();
         var projection = new Matrix4f().setPerspective((float) Math.toRadians(fov),
                 (float) window.getWidth() / window.getHeight(), 0.05f, 5f);

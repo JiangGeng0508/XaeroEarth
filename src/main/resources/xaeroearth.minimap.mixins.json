@@ -1,0 +1,7 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.zinzinc.xaeroearth.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["MinimapViewMixin", "MinimapOverlayMixin"]
+}

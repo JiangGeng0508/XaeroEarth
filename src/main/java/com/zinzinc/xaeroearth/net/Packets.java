@@ -3,6 +3,7 @@ package com.zinzinc.xaeroearth.net;
 import com.zinzinc.xaeroearth.XaeroEarth;
 import com.zinzinc.xaeroearth.client.ClientAtlas;
 import com.zinzinc.xaeroearth.model.AtlasStore;
+import com.zinzinc.xaeroearth.model.DrawnRoad;
 import com.zinzinc.xaeroearth.model.Entry;
 import com.zinzinc.xaeroearth.model.PhotoTransfer;
 import com.zinzinc.xaeroearth.model.Point;
@@ -39,6 +40,8 @@ public final class Packets {
         var registrar = event.registrar("1").optional();
         registrar.playToServer(Command.TYPE, Command.CODEC,
                 (msg, ctx) -> AtlasServer.command((ServerPlayer) ctx.player(), msg));
+        registrar.playToServer(DrawRoad.TYPE, DrawRoad.CODEC,
+                (msg, ctx) -> AtlasServer.draw((ServerPlayer) ctx.player(), msg));
         registrar.playToClient(Catalog.TYPE, Catalog.CODEC,
                 (msg, ctx) -> ClientAtlas.receive(msg));
         registrar.playToClient(Survey.TYPE, Survey.CODEC,
@@ -78,6 +81,29 @@ public final class Packets {
 
         private static Command read(FriendlyByteBuf buf) {
             return new Command(buf.readResourceLocation(), buf.readEnum(Op.class), buf.readUUID(), buf.readUtf(Entry.NAME_LENGTH));
+        }
+    }
+
+    public record DrawRoad(ResourceLocation dimension, String name, List<Point> vertices) implements CustomPacketPayload {
+        public static final Type<DrawRoad> TYPE = packet("draw_road");
+        static final StreamCodec<FriendlyByteBuf, DrawRoad> CODEC = StreamCodec.ofMember(DrawRoad::write, DrawRoad::read);
+        @Override public Type<DrawRoad> type() { return TYPE; }
+
+        private void write(FriendlyByteBuf buf) {
+            buf.writeResourceLocation(dimension);
+            buf.writeUtf(name, Entry.NAME_LENGTH);
+            buf.writeVarInt(vertices.size());
+            for (Point p : vertices) writePoint(buf, p);
+        }
+
+        private static DrawRoad read(FriendlyByteBuf buf) {
+            var dim = buf.readResourceLocation();
+            String name = buf.readUtf(Entry.NAME_LENGTH);
+            int count = buf.readVarInt();
+            if (count < 2 || count > DrawnRoad.MAX_VERTICES) throw new DecoderException("Invalid road vertex count");
+            var vertices = new ArrayList<Point>(count);
+            for (int i = 0; i < count; i++) vertices.add(readPoint(buf));
+            return new DrawRoad(dim, name, List.copyOf(vertices));
         }
     }
 

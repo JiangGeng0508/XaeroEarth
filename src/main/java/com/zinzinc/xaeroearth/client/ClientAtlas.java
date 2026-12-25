@@ -2,6 +2,7 @@ package com.zinzinc.xaeroearth.client;
 
 import com.zinzinc.xaeroearth.XaeroEarth;
 import com.zinzinc.xaeroearth.model.AtlasStore;
+import com.zinzinc.xaeroearth.model.DrawnRoad;
 import com.zinzinc.xaeroearth.model.Entry;
 import com.zinzinc.xaeroearth.model.Navigation;
 import com.zinzinc.xaeroearth.model.PhotoTransfer;
@@ -34,6 +35,7 @@ public final class ClientAtlas {
     private final Map<UUID, Entry> entries = new LinkedHashMap<>();
     private AtlasStore local;
     private RoadGraph graph;
+    private List<RoadSection> roadSections;
     private PhotoTransfer download;
     private boolean operator;
     private int ticks, nextUpload, nextOpen;
@@ -133,6 +135,7 @@ public final class ClientAtlas {
         countSamples();
         if (!roadsChanged) return;
         graph = null;
+        roadSections = null;
         if (navigation != null) {
             navigation = new Navigation(graph(), position(), navigation.destination(), navigation.name());
         }
@@ -176,6 +179,11 @@ public final class ClientAtlas {
 
     Point position() { return Packets.point(mc.player.blockPosition()); }
     Collection<Entry> entries() { return entries.values(); }
+    List<RoadSection> roadSections() {
+        if (roadSections == null) roadSections = RoadSection.split(entries.values());
+        return roadSections;
+    }
+
     boolean canDelete(Entry entry) { return operator || entry.owner().equals(mc.player.getUUID()); }
 
     static Component text(String key, Object... args) {
@@ -280,6 +288,26 @@ public final class ClientAtlas {
             storageFailure(e);
             return false;
         }
+    }
+
+    boolean canDraw() {
+        return this == current && ready && mc.player != null && mc.level == level && mc.player.isAlive()
+                && (!shared || mc.isLocalServer() || mc.getConnection().hasChannel(DrawRoad.TYPE));
+    }
+
+    boolean saveDrawing(String name, List<Point> vertices) {
+        if (!canDraw()) return false;
+        var points = DrawnRoad.sample(vertices);
+        if (points.isEmpty() || vertices.stream().anyMatch(p -> level.isOutsideBuildHeight(p.y()))) return false;
+        if (entries.size() >= AtlasStore.MAX_ENTRIES || samples + points.size() > AtlasStore.MAX_SAMPLES) {
+            notice("full");
+            return false;
+        }
+        if (shared) {
+            PacketDistributor.sendToServer(new DrawRoad(dimension, Entry.clean(name), List.copyOf(vertices)));
+            return true;
+        }
+        return saveLocal(Entry.create(mc.player.getUUID(), mc.player.getGameProfile().getName(), name, points), new byte[0]);
     }
 
     void record(String name) {

@@ -6,6 +6,13 @@ import java.util.List;
 public final class Navigation {
     public enum Instruction { JOIN, STRAIGHT, LEFT, RIGHT, EXIT, ARRIVED, DISCONNECTED }
 
+    // Horizontal tolerance only. Keep the smaller height check to distinguish stacked roads.
+    private static final double JOIN_RADIUS = 8;
+    private static final double FOLLOW_RADIUS = 10;
+    private static final double HEIGHT_TOLERANCE = 3;
+    private static final double ARRIVAL_RADIUS = 2.5;
+    private static final double END_MARGIN = 3;
+
     private final Point destination;
     private final String name;
     private final RoadGraph graph;
@@ -19,7 +26,9 @@ public final class Navigation {
     private Instruction instruction;
     private double distance;
     private double turnIn;
-    private boolean exiting;
+    private Point roadStart;
+    private boolean following;
+    private double exitLimit;
 
     public Navigation(RoadGraph graph, Point start, Point destination, String name) {
         this.graph = graph;
@@ -33,7 +42,8 @@ public final class Navigation {
         RoadGraph.Route route = graph.plan(start, destination);
         path = route.points();
         streets = route.streets();
-        exiting = false;
+        following = false;
+        exitLimit = 0;
         cursor = 0;
         remaining = new double[path.size()];
         if (path.isEmpty()) return;
@@ -43,64 +53,142 @@ public final class Navigation {
         }
     }
 
+    /** The nearest point on a route segment, with progress measured from its first sample. */
+    private record Match(int index, double fraction, double horizontalSquared, double height) {
+        double squared() { return horizontalSquared + height * height; }
+        int nearestSample() { return fraction > 0.5 ? index + 1 : index; }
+        boolean within(double radius) {
+            return horizontalSquared <= radius * radius && Math.abs(height) <= HEIGHT_TOLERANCE;
+        }
+    }
+
+    private Match project(Point player, int i) {
+        Point a = path.get(i);
+        if (i == path.size() - 1) return new Match(i, 0, player.horizontalSquared(a), player.y() - a.y());
+        Point b = path.get(i + 1);
+        double dx = b.x() - a.x(), dz = b.z() - a.z(), dy = b.y() - a.y();
+        double x = player.x() - a.x(), z = player.z() - a.z(), y = player.y() - a.y();
+        double lengthSquared = dx * dx + dz * dz;
+        // Vertical segments can occur on stairs and ladders. The graph has no zero-length edges.
+        double t = Math.clamp(lengthSquared == 0 ? y / dy : (x * dx + z * dz) / lengthSquared, 0, 1);
+        if (t == 1) return new Match(i + 1, 0, player.horizontalSquared(b), player.y() - b.y());
+        x -= t * dx;
+        z -= t * dz;
+        return new Match(i, t, x * x + z * z, y - t * dy);
+    }
+
+    private double remainingAt(Match match) {
+        int i = match.index;
+        if (match.fraction == 0) return remaining[i];
+        return remaining[i] - match.fraction * (remaining[i] - remaining[i + 1]);
+    }
+
+    private Match locate(Point player, double movement) {
+        Match best = project(player, cursor);
+        // A sideways step near a hairpin must not jump to the parallel return road.
+        double maxAdvance = movement * 1.5 + 4;
+        for (int i = cursor + 1; i < path.size() - 1 && (i < cursor + 8 || best.index == i); i++) {
+            if (following && remaining[cursor] - remaining[i] > maxAdvance && best.index != i) break;
+            Match candidate = project(player, i);
+            if (candidate.squared() < best.squared()) best = candidate;
+        }
+        return best;
+    }
+
+    private Point pointOnRoad(Match match) {
+        Point a = path.get(match.index);
+        if (match.fraction == 0) return a;
+        Point b = path.get(match.index + 1);
+        return new Point((int) Math.round(a.x() + match.fraction * (b.x() - a.x())),
+                (int) Math.round(a.y() + match.fraction * (b.y() - a.y())),
+                (int) Math.round(a.z() + match.fraction * (b.z() - a.z())));
+    }
+
+    private boolean beforeStart(Point player) {
+        if (cursor != 0 || path.size() < 2) return false;
+        Point a = path.getFirst(), b = path.get(1);
+        double dx = b.x() - a.x(), dz = b.z() - a.z();
+        double along = (player.x() - a.x()) * dx + (player.z() - a.z()) * dz;
+        return along < -3.5 * Math.hypot(dx, dz);
+    }
+
     public void update(Point player) {
         if (player.equals(lastPosition)) return;
+        double movement = lastPosition == null ? 0 : player.distance(lastPosition);
         lastPosition = player;
         street = "";
         turnIn = 0;
         if (path.isEmpty()) {
             instruction = Instruction.DISCONNECTED;
+            target = null;
             return;
         }
-        if (player.squared(destination) <= 6.25) {
+        if (player.squared(destination) <= ARRIVAL_RADIUS * ARRIVAL_RADIUS) {
             instruction = Instruction.ARRIVED;
             distance = 0;
             target = destination;
             return;
         }
-        // Advance only along the next few samples, so a loop cannot skip to its far side.
-        int closest = cursor;
-        for (int i = cursor + 1; i < Math.min(path.size(), cursor + 8); i++) {
-            if (player.squared(path.get(i)) < player.squared(path.get(closest))) closest = i;
-        }
-        cursor = closest;
-        double gapSquared = player.squared(path.get(cursor));
-        // A distant off-road start can take hundreds of steps. Keep the current access point
-        // while approaching it instead of running Dijkstra for every block of walking.
-        if (gapSquared > 36 && !onExitLeg(player) && !graph.stillClosest(player, path.get(cursor))) {
-            recalculate(player);
-            if (path.isEmpty()) {
-                instruction = Instruction.DISCONNECTED;
-                return;
-            }
-        }
-        Point next = path.get(cursor);
-        double gap = player.distance(next);
-        if (onExitLeg(player)) {
-            exiting = true;
-            instruction = Instruction.EXIT;
-            target = destination;
+        if (exitLimit > 0 && player.distance(destination) <= exitLimit) {
             distance = player.distance(destination);
             return;
         }
-        exiting = false;
-        street = cursor < streets.size() ? streets.get(cursor) : "";
-        distance = gap + remaining[cursor];
-        if (gap <= 3.5 && cursor < path.size() - 1) {
-            // Use progress along the current segment to avoid counting backwards to the nearest sample.
-            distance = Math.min(distance, player.distance(path.get(cursor + 1)) + remaining[cursor + 1]);
+
+        Match match = locate(player, movement);
+        // Hysteresis avoids repeated route changes at the edge of the road. A distant start
+        // keeps its access point until a different one actually becomes closer.
+        boolean leftRoad = !match.within(FOLLOW_RADIUS);
+        boolean returning = exitLimit > 0 && match.squared() > 36;
+        if ((leftRoad || returning) && !graph.stillClosest(player, path.get(match.nearestSample()))) {
+            recalculate(player);
+            if (path.isEmpty()) {
+                instruction = Instruction.DISCONNECTED;
+                target = null;
+                return;
+            }
+            match = locate(player, 0);
         }
-        target = next;
-        if (gap > 3.5) {
-            instruction = Instruction.JOIN;
+
+        exitLimit = 0;
+        cursor = match.index;
+        roadStart = pointOnRoad(match);
+        double along = remainingAt(match);
+        boolean nearby = match.within(following ? FOLLOW_RADIUS : JOIN_RADIUS) && !beforeStart(player);
+        double finalLeg = remaining[path.size() - 1];
+        // Pass the exit alongside the road. A single access point has no outgoing road
+        // direction, so also check whether the player is already heading toward the goal.
+        if (nearby && along - finalLeg <= END_MARGIN && (path.size() > 1
+                || match.squared() <= END_MARGIN * END_MARGIN || player.distance(destination) <= finalLeg + END_MARGIN)) {
+            following = false;
+            instruction = Instruction.EXIT;
+            target = destination;
+            distance = player.distance(destination);
+            exitLimit = Math.max(finalLeg, distance) + END_MARGIN;
             return;
         }
+
+        following = nearby && cursor < path.size() - 1;
+        street = cursor < streets.size() ? streets.get(cursor) : "";
+        if (!following) {
+            instruction = Instruction.JOIN;
+            target = roadStart;
+            distance = Math.sqrt(match.squared()) + along;
+            return;
+        }
+
+        guide(player, along, match.horizontalSquared);
+    }
+
+    private void guide(Point player, double along, double horizontalSquared) {
+        // Look farther down the road when walking beside it so the arrow keeps a forward component.
+        distance = Math.max(along, player.distance(destination));
         instruction = Instruction.STRAIGHT;
-        int look = cursor;
-        while (look < path.size() - 1 && player.squared(path.get(look)) < 16) look++;
+        double lookAhead = 4 + 2 * Math.sqrt(horizontalSquared);
+        int look = cursor + 1;
+        while (look < path.size() - 1 && along - remaining[look] < lookAhead) look++;
         target = path.get(look);
         for (int i = cursor + 1; i < path.size() - 1; i++) {
-            double ahead = distance - remaining[i];
+            double ahead = along - remaining[i];
             if (ahead > 24) break;
             Point corner = path.get(i);
             Point before = path.get(Math.max(0, i - 2));
@@ -116,14 +204,7 @@ public final class Navigation {
         }
     }
 
-    private boolean onExitLeg(Point player) {
-        if (cursor != path.size() - 1) return false;
-        double gap = player.distance(path.getLast());
-        // Only leave the network after reaching the final access point. Going back past it
-        // should reacquire a route, while approaching the goal should not redraw the road behind us.
-        return gap <= 3 || exiting && player.distance(destination) <= remaining[cursor] + 3;
-    }
-
+    public Point roadStart() { return roadStart; }
     public String name() { return name; }
     public String street() { return street; }
     public Point destination() { return destination; }
@@ -131,5 +212,8 @@ public final class Navigation {
     public Instruction instruction() { return instruction; }
     public int distance() { return (int) Math.ceil(distance); }
     public int turnIn() { return (int) Math.ceil(turnIn); }
-    public List<Point> roadAhead() { return exiting ? List.of() : path.subList(cursor, path.size()); }
+    public List<Point> roadAhead() {
+        return instruction == Instruction.EXIT || instruction == Instruction.ARRIVED
+                ? List.of() : path.subList(cursor, path.size());
+    }
 }

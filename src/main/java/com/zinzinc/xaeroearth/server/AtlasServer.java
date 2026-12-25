@@ -2,6 +2,7 @@ package com.zinzinc.xaeroearth.server;
 
 import com.zinzinc.xaeroearth.XaeroEarth;
 import com.zinzinc.xaeroearth.model.AtlasStore;
+import com.zinzinc.xaeroearth.model.DrawnRoad;
 import com.zinzinc.xaeroearth.model.Entry;
 import com.zinzinc.xaeroearth.model.PhotoTransfer;
 import com.zinzinc.xaeroearth.model.Photos;
@@ -37,7 +38,7 @@ public final class AtlasServer {
     private static final class Session {
         final ServerLevel level;
         final AtlasStore store;
-        long nextSync, nextOpen, nextUpload;
+        long nextSync, nextOpen, nextUpload, nextDraw;
         Track track;
         PhotoTransfer transfer;
         boolean validating;
@@ -152,6 +153,29 @@ public final class AtlasServer {
         session.store.add(entry, image);
         broadcast(session.level, Packets.NONE, List.of(entry));
         return true;
+    }
+
+    public static void draw(ServerPlayer player, DrawRoad message) {
+        Session session = SESSIONS.get(player.getUUID());
+        if (session == null || session.level != player.level() || !player.isAlive()
+                || !dimension(player).equals(message.dimension())) return;
+        long now = session.level.getGameTime();
+        if (now < session.nextDraw) {
+            notice(player, "wait");
+            return;
+        }
+        session.nextDraw = now + 10;
+        var points = DrawnRoad.sample(message.vertices());
+        if (points.isEmpty() || message.vertices().stream().anyMatch(p -> session.level.isOutsideBuildHeight(p.y()))) {
+            notice(player, "invalid_road");
+            return;
+        }
+        try {
+            if (publish(player, session, message.name(), points, new byte[0])) notice(player, "saved");
+        } catch (IOException e) {
+            XaeroEarth.LOGGER.error("Could not save drawn road", e);
+            notice(player, "io_error");
+        }
     }
 
     public static void upload(ServerPlayer player, Part part) {
