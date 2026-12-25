@@ -1,31 +1,33 @@
 package com.zinzinc.xaeroearth;
 
+import com.zinzinc.xaeroearth.client.ClientAtlas;
+import com.zinzinc.xaeroearth.client.NavigationHud;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.ModContainer;
-import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
-import net.neoforged.neoforge.client.gui.ConfigurationScreen;
-import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import org.lwjgl.glfw.GLFW;
 
-// This class will not load on dedicated servers. Accessing client side code from here is safe.
 @Mod(value = XaeroEarth.MODID, dist = Dist.CLIENT)
-// You can use EventBusSubscriber to automatically register all static methods in the class annotated with @SubscribeEvent
-@EventBusSubscriber(modid = XaeroEarth.MODID, value = Dist.CLIENT)
-public class XaeroEarthClient {
-    public XaeroEarthClient(ModContainer container) {
-        // Allows NeoForge to create a config screen for this mod's configs.
-        // The config screen is accessed by going to the Mods screen > clicking on your mod > clicking on config.
-        // Do not forget to add translations for your config options to the en_us.json file.
-        container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+public final class XaeroEarthClient {
+    private final KeyMapping open = new KeyMapping("key.xaeroearth.open", GLFW.GLFW_KEY_G, "key.categories.xaeroearth");
+
+    public XaeroEarthClient(IEventBus bus) {
+        bus.addListener((RegisterKeyMappingsEvent event) -> event.register(open));
+        NeoForge.EVENT_BUS.addListener(this::tick);
+        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> ClientAtlas.reset());
+        NeoForge.EVENT_BUS.addListener(NavigationHud::render);
     }
 
-    @SubscribeEvent
-    static void onClientSetup(FMLClientSetupEvent event) {
-        // Some client setup code
-        XaeroEarth.LOGGER.info("HELLO FROM CLIENT SETUP");
-        XaeroEarth.LOGGER.info("MINECRAFT NAME >> {}", Minecraft.getInstance().getUser().getName());
+    private void tick(ClientTickEvent.Post event) {
+        ClientAtlas.tick();
+        while (open.consumeClick()) {
+            if (Minecraft.getInstance().screen == null && ClientAtlas.current() != null) ClientAtlas.current().open(null);
+        }
     }
 }

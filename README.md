@@ -1,25 +1,65 @@
+# XaeroEarth
 
-Installation information
-=======
+在 Xaero’s World Map 上记录道路、分享当前位置的 360° 全景，并沿已录制的路网导航。支持简体中文和英文。
 
-This template repository can be directly cloned to get you started with a new
-mod. Simply create a new repository cloned from this one, by following the
-instructions provided by [GitHub](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-repository-from-a-template).
+## 安装
 
-Once you have your clone, simply open the repository in the IDE of your choice. The usual recommendation for an IDE is either IntelliJ IDEA or Eclipse.
+- 使用 Minecraft Java 版 **1.21.1**、Java 21、NeoForge **21.1.268**。
+- 客户端的 `mods/` 中放入 `xaeroearth-1.0.0.jar` 和 [Xaero’s World Map](https://modrinth.com/mod/xaeros-world-map/versions) 的 NeoForge 1.21.1 版。开发和实测版本为 **1.47.0**，依赖范围为 1.47.x。无需安装 Xaero’s Minimap。
+- 单人游戏直接使用。多人共享时，在服务端的 `mods/` 也放入相同版本的 XaeroEarth，重启服务端。独立服务端无需安装地图模组。
+- 如果服务器未提供 XaeroEarth 通道，客户端显示“仅保存在本机”。本地记录与服务器共享记录分开保存，不会自动上传或合并。
 
-If at any point you are missing libraries in your IDE, or you've run into problems you can
-run `gradlew --refresh-dependencies` to refresh the local cache. `gradlew clean` to reset everything 
-{this does not affect your code} and then start the process again.
+## 第一次使用
 
-Mapping Names:
-============
-By default, the MDK is configured to use the official mapping names from Mojang for methods and fields 
-in the Minecraft codebase. These names are covered by a specific license. All modders should be aware of this
-license. For the latest license text, refer to the mapping file itself, or the reference copy here:
-https://github.com/NeoForged/NeoForm/blob/main/Mojang.md
+默认按 **G** 打开道路与全景面板。也可以在 Xaero 大地图空白位置右键，选择 **XaeroEarth · 道路与全景**。若按键冲突，在“选项 → 控制 → 按键绑定 → XaeroEarth”中修改。
 
-Additional Resources: 
-==========
-Community Documentation: https://docs.neoforged.net/  
-NeoForged Discord: https://discord.neoforged.net/
+### 录制道路
+
+1. 站在起点，在面板顶部输入名称（可选），选择“开始录路”。
+2. 沿实际道路行走或骑行。屏幕上方显示录制长度，地图用橙红色显示录制中的轨迹。
+3. 到终点后再按 **G**，选择“保存道路”。放弃录制需要确认。保存后的道路可双向通行。途中可停下来拍摄或导入全景，预览返回后仍会继续录路。
+4. 录制下一条支路时走过原来的交叉口。两个样点水平距离不超过 √5 格、垂直高度相差不超过 1 格时会自动连接。桥上、桥下应留出高度差。
+
+约每 2 格采样，快速移动时会在两个样点间补点。一次位移超过 16 格、死亡、切换维度或断线会中断录制。每条道路最多 4,096 个样点，长途路线可以分段保存。
+
+### 在当前位置添加全景
+
+站在要标记的位置，按 **G**，可先输入名称。录路途中添加的全景自动以坐标命名。
+
+- **拍摄全景**。等区块加载后点击，模组从玩家视角拍摄四周、天空和地面，生成不含 HUD 的全景。
+- **导入全景**。选择文件或把一张图片拖进面板。支持宽高比严格为 **2:1** 的 360° 等距柱状投影 JPG 或 PNG，最大 8192 × 4096、32 MiB。先让角色面向原图中心对应的方向。导入时在本机投影为六面图集，原文件名和原图元数据不会上传。普通平面截图无法补全视野外的内容。
+
+拖动鼠标或使用方向键环视，滚轮缩放。返回或按 Esc 可放弃预览。检查画面后，点击 **确认上传到当前世界** 或 **仅保存到本机**。共享时同一世界和维度中的其他玩家可查看图片、坐标和作者名，请在确认前检查画面中的隐私信息。
+
+每次确认只发送这一张图。服务器检查玩家与初始位置的距离不超过 2 格，并用玩家上传时的实际方块坐标定位。两次共享上传至少间隔 60 游戏刻。导入图片的内容由玩家提供，服务器只能验证位置和图片格式。
+
+### 查看全景
+
+大地图右键青绿色相机标记，选 **查看全景**，或在 **G** 面板里搜索名称、作者、起点或终点坐标。图片按需下载。视野里会显示最多 4 个带距离的按钮，点击可切换至 128 格内的其他全景。也可转向目标，点 **前方全景** 继续浏览。切换时保留视角和缩放，玩家位置不变。
+
+### 导航
+
+- 在当前维度的大地图上悬停查看道路名称和坐标。右键可选 **导航到这里**，也可直接选 **导航至全景点** 或 **导航至道路上的选点**。后两项按记录高度定位，方便区分高架和地面。面板中也能导航至全景点或道路的起点、终点。
+- 金黄色表示已录入的道路，青色实线是路网内的最短路线，青色虚线表示到达道路或离开道路后需要自行通过的路段，红旗为目的地。
+- 回到游戏后，屏幕顶端的箭头指示相对朝向，文字提示当前或即将转入的路名、转弯距离与剩余格数。偏离路线会重新规划，到达后自动结束。可按 **G → 结束导航** 手动停止。
+- 导航只使用当前维度的已录道路。起终点吸附到最近的道路样点，若两段路网不连通，会提示补录缺失路段。虚线段没有地形避障，导航不控制角色移动，也不规划传送门路线。
+
+## 保存与管理
+
+通过记录右侧的 **×** 删除并确认。共享服务器仅允许作者本人或权限等级至少为 2 的管理员删除，服务端独立校验权限。
+
+| 环境 | 保存目录 |
+| --- | --- |
+| 单人或共享服务器的主世界 | `<世界目录>/data/xaeroearth/` |
+| 下界、末地和自定义维度 | `<维度目录>/data/xaeroearth/`，例如 `DIM-1/data/xaeroearth/` |
+| 无服务端支持的多人游戏 | `<游戏目录>/xaeroearth/<服务器标识>/<维度标识>/` |
+
+每条记录独立写入一个 `.xea` 文件，包含作者、名称、坐标、时间以及道路样点或全景图片。迁移或备份时保留整个目录。每个维度最多 1,024 条记录、60,000 个样点。全景为六面各 512 × 512 的 JPEG 图集，单张最多 2 MiB。
+
+## 开发
+
+使用 JDK 21。在 Windows 运行 `.\gradlew.bat build`，在 Linux 或 macOS 运行 `./gradlew build`，产物位于 `build/libs/`。使用同一 Gradle Wrapper 执行 `test` 可检查路网、采样、导航、地图选点、存档、全景投影、邻近点以及网络编解码，执行 `runClient` 可启动带 Xaero’s World Map 的开发客户端。
+
+项目沿用 NeoForge ExampleMod 的 Gradle 模板。地图版本在 `gradle.properties` 中固定，依赖由 Modrinth Maven 获取，不会打入模组 JAR。对地图窗口的接入集中在 `GuiMapMixin` 和 `MapOverlay`，升级 Xaero 版本时请复核这些接口及地图缩放、菜单和维度切换。
+
+Minecraft 的映射名称遵循 [Mojang 映射许可](https://github.com/NeoForged/NeoForm/blob/main/Mojang.md)。
