@@ -5,36 +5,55 @@ import com.zinzinc.xaeroearth.model.PanoramaImport;
 import com.zinzinc.xaeroearth.model.Point;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
+import net.minecraft.client.InputType;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.tinyfd.TinyFileDialogs;
 
 import static com.zinzinc.xaeroearth.client.ClientAtlas.text;
 
 final class AtlasScreen extends Screen {
-    private static final int ROW = 32;
+    private static final int LIST_TOP = 92;
+    private static final int ROW = 28;
+    private static final int FOOTER = 28;
     private final ClientAtlas atlas;
     private final Screen parent;
     private final boolean panoramas;
     private AtlasScreen otherPage;
-    private final List<Button> actions = new ArrayList<>();
+    private final Map<Button, RowAction> actions = new HashMap<>();
     private List<Entry> rows = List.of();
-    private int left, top, wide, visible, page, pages, revision, matching;
-    private String draft = "", query = "";
+    private int left, top, wide, actionX, visible, page, pages, revision, matching;
+    private Button currentTab, prev, next;
+    private EditBox name, filter;
     private boolean importing, importError;
+    private boolean ready, recording, navigating;
+
+    // Match the entire displayed record and operation, even for roads whose endpoints coincide.
+    record RowAction(Entry entry, String key) {
+        Button findIn(Map<Button, RowAction> buttons) {
+            for (var item : buttons.entrySet()) {
+                if (equals(item.getValue())) return item.getKey();
+            }
+            return null;
+        }
+    }
 
     AtlasScreen(ClientAtlas atlas, Screen parent, boolean panoramas) {
         super(text(panoramas ? "panoramas" : "navigation"));
@@ -57,66 +76,82 @@ final class AtlasScreen extends Screen {
                 .bounds(left + x, top + y, w, 20).build());
     }
 
-    private EditBox input(int x, int y, int w, String hint, String value) {
-        var box = new EditBox(font, left + x, top + y, w, 18, text(hint));
-        box.setHint(text(hint));
-        box.setMaxLength(Entry.NAME_LENGTH);
-        box.setValue(value);
+    private EditBox input(EditBox box, int x, int y, int w, String hint) {
+        if (box == null) {
+            box = new EditBox(font, w, 18, text(hint));
+            box.setMaxLength(Entry.NAME_LENGTH);
+        }
+        box.setRectangle(w, 18, left + x, top + y);
+        // Refit the visible text after a resize without moving the caret or the selection.
+        box.setCursorPosition(box.getCursorPosition());
+        box.setHint(Component.literal(AtlasUi.fit(font, text(hint).getString(), box.getInnerWidth()))
+                .withStyle(ChatFormatting.GRAY));
         return addRenderableWidget(box);
     }
 
     @Override protected void init() {
         revision = atlas.revision;
+        ready = atlas.ready;
+        recording = atlas.track != null;
+        navigating = atlas.navigation != null;
         atlas.lastPanoramas = panoramas;
-        wide = Math.min(width - 16, 448);
-        visible = Math.clamp((height - 146) / ROW, 1, 9);
+        wide = Math.min(width - 16, 410);
+        visible = Math.clamp((height - LIST_TOP - FOOTER - 8) / ROW, 1, 9);
         left = (width - wide) / 2;
-        top = (height - (138 + visible * ROW)) / 2;
+        top = (height - LIST_TOP - visible * ROW - FOOTER) / 2;
         actions.clear();
-        button(8, 5, 88, "panoramas", this::switchPage).active = !panoramas;
-        button(100, 5, 88, "navigation", this::switchPage).active = panoramas && !importing;
-        int half = (wide - 20) / 2;
-        if (panoramas || atlas.track == null) {
-            var name = input(9, 30, wide - 18, "name_hint", draft);
-            name.setResponder(value -> draft = value);
-        }
+        int tabWidth = Math.min(98, (wide - 116) / 2);
+        Button photos = button(0, 0, tabWidth, "panoramas", this::switchPage);
+        Button roads = button(tabWidth + 4, 0, tabWidth, "navigation", this::switchPage);
+        currentTab = panoramas ? photos : roads;
+        currentTab.active = false;
+        currentTab.setFGColor(panoramas ? AtlasUi.PHOTO : MapPaths.ROAD);
+        if (importing) roads.active = false;
+
+        int actionWidth = Math.min(98, (wide - 156) / 2);
+        actionX = wide - 2 * actionWidth - 4;
+        if (panoramas || !recording) name = input(name, 1, 27, actionX - 7, "name_hint");
         if (panoramas) {
-            boolean available = atlas.ready && !importing;
-            button(8, 53, half, "capture", () -> atlas.capture(this, label("photo"))).active = available;
-            var choose = button(12 + half, 53, half, "import", this::chooseImage);
+            boolean available = ready && !importing;
+            button(actionX, 26, actionWidth, "capture", () -> atlas.capture(this, label("photo"))).active = available;
+            var choose = button(wide - actionWidth, 26, actionWidth, "import", this::chooseImage);
             choose.active = available;
             choose.setTooltip(Tooltip.create(text("import_help")));
-        } else if (atlas.track == null) {
-            button(8, 53, wide - 16, "record", () -> {
+        } else if (!recording) {
+            button(actionX, 26, wide - actionX, "record", () -> {
                 atlas.record(label("road"));
                 minecraft.setScreen(null);
-            }).active = atlas.ready;
+            }).active = ready;
         } else {
-            button(8, 53, half, "save_road", () -> {
+            button(actionX, 26, actionWidth, "save_road", () -> {
                 atlas.finish(true);
                 minecraft.setScreen(null);
             });
-            button(12 + half, 53, half, "discard", () -> {
+            button(wide - actionWidth, 26, actionWidth, "discard", () -> {
                 if (atlas.track != null) confirm("discard_confirm", atlas.track.name(), () -> atlas.finish(false));
             });
         }
-        var filter = input(wide / 2, 93, wide / 2 - 9, "filter", query);
+        int searchWidth = Math.max(164, wide / 2 - 5);
+        filter = input(filter, wide - searchWidth - 1, 68, searchWidth, "filter");
         filter.setResponder(value -> {
-            query = value;
             page = 0;
             populate();
         });
-        int bottom = 115 + visible * ROW;
+        int bottom = footerY();
         if (panoramas) {
-            button(8, bottom, 92, "settings", () -> minecraft.setScreen(new SettingsScreen(this))).active = !importing;
+            button(0, bottom, 84, "settings", () -> minecraft.setScreen(new SettingsScreen(this))).active = !importing;
         }
-        if (!panoramas && atlas.navigation != null) button(8, bottom, 92, "stop", () -> atlas.stop("stopped"));
-        button(wide - 78, bottom, 70, "back", this::onClose);
+        if (!panoramas && navigating) button(0, bottom, 84, "stop", () -> atlas.stop("stopped"));
+        prev = button(wide / 2 - 54, bottom, 22, "prev", () -> { page--; populate(); });
+        next = button(wide / 2 + 32, bottom, 22, "next", () -> { page++; populate(); });
+        button(wide - 84, bottom, 84, "back", this::onClose);
         populate();
     }
 
+    private int footerY() { return LIST_TOP + visible * ROW + FOOTER - 20; }
+
     private String label(String kind) {
-        String value = Entry.clean(draft);
+        String value = Entry.clean(name.getValue());
         if (!value.isEmpty()) return value;
         Point point = atlas.position();
         return text(kind).getString() + " " + point.x() + ", " + point.z();
@@ -168,10 +203,27 @@ final class AtlasScreen extends Screen {
         }, text(key), Component.literal(label)));
     }
 
+    private Button rowButton(int x, int y, int width, String key, Entry entry, Runnable action) {
+        Button button = button(x, y, width, key, () -> {
+            if (minecraft.screen == this && atlas.isCurrent(entry)) action.run();
+        });
+        actions.put(button, new RowAction(entry, key));
+        return button;
+    }
+
+    private void targetButton(int x, int y, int width, String key, Entry entry, Point target) {
+        Button action = rowButton(x, y, width, key, entry, () -> {
+            if (entry.panorama()) atlas.view(this, entry);
+            else atlas.navigate(target, entry.name());
+        });
+        action.setTooltip(Tooltip.create(AtlasUi.entryInfo(entry, target.coords())));
+    }
+
     private void populate() {
-        actions.forEach(this::removeWidget);
+        if (actions.containsKey(getFocused())) setFocused(null);
+        actions.keySet().forEach(this::removeWidget);
         actions.clear();
-        String search = query.strip().toLowerCase(Locale.ROOT);
+        String search = filter.getValue().strip().toLowerCase(Locale.ROOT);
         var matches = atlas.entries().stream()
                 .filter(e -> e.panorama() == panoramas)
                 .filter(e -> (e.name() + " " + e.author() + " " + e.first().coords() + " " + e.last().coords())
@@ -180,88 +232,114 @@ final class AtlasScreen extends Screen {
         matching = matches.size();
         pages = Math.max(1, (matching + visible - 1) / visible);
         page = Math.clamp(page, 0, pages - 1);
+        prev.active = page > 0;
+        next.active = page + 1 < pages;
         rows = matches.subList(page * visible, Math.min(matches.size(), (page + 1) * visible));
         for (int i = 0; i < rows.size(); i++) {
             Entry e = rows.get(i);
-            int y = 120 + i * ROW;
+            int y = LIST_TOP + 5 + i * ROW;
             if (panoramas) {
-                actions.add(button(wide - 105, y, 73, "view", () -> atlas.view(this, e)));
+                targetButton(wide - 103, y, 74, "view", e, e.first());
             } else {
-                actions.add(button(wide - 141, y, 53, "start", () -> atlas.navigate(e.first(), e.name())));
-                actions.add(button(wide - 85, y, 53, "end", () -> atlas.navigate(e.last(), e.name())));
+                targetButton(wide - 138, y, 53, "start", e, e.first());
+                targetButton(wide - 82, y, 53, "end", e, e.last());
             }
             if (atlas.canDelete(e)) {
-                Button delete = button(wide - 29, y, 21, "remove", () ->
-                        confirm("delete_confirm", e.name(), () -> atlas.delete(e)));
+                Button delete = rowButton(wide - 25, y, 20, "remove", e, () -> {
+                    if (atlas.canDelete(e)) confirm("delete_confirm", e.name(), () -> atlas.delete(e));
+                });
                 delete.setTooltip(Tooltip.create(text("delete")));
-                actions.add(delete);
             }
         }
-        int bottom = 115 + visible * ROW;
-        Button prev = button(wide / 2 - 50, bottom, 22, "prev", () -> { page--; populate(); });
-        Button next = button(wide / 2 + 28, bottom, 22, "next", () -> { page++; populate(); });
-        prev.active = page > 0;
-        next.active = page + 1 < pages;
-        actions.add(prev);
-        actions.add(next);
+    }
+
+    @Override public void mouseMoved(double x, double y) {
+        // Vanilla changes input type on click only. Let hover take over without clearing keyboard focus.
+        if (minecraft.getLastInputType().isKeyboard() && actions.containsKey(getFocused())) {
+            minecraft.setLastInputType(InputType.MOUSE);
+        }
+    }
+
+    @Override public void setTooltipForNextRenderPass(List<FormattedCharSequence> lines,
+                                                      ClientTooltipPositioner positioner, boolean override) {
+        super.setTooltipForNextRenderPass(lines, AtlasUi.boundedTooltip(positioner), override);
     }
 
     @Override public boolean mouseScrolled(double x, double y, double dx, double dy) {
-        if (dy != 0) {
-            page += dy < 0 ? 1 : -1;
-            populate();
-        }
+        if (dy < 0 && next.active) next.onPress();
+        else if (dy > 0 && prev.active) prev.onPress();
         return true;
     }
 
     @Override public void tick() {
-        if (atlas != ClientAtlas.current()) minecraft.setScreen(null);
-        else if (revision != atlas.revision) rebuildWidgets();
+        if (atlas != ClientAtlas.current()) {
+            minecraft.setScreen(null);
+            return;
+        }
+        if (revision == atlas.revision) return;
+        var focused = getFocused();
+        var selected = actions.get(focused);
+        if (ready != atlas.ready || !panoramas && (recording != (atlas.track != null)
+                || navigating != (atlas.navigation != null))) {
+            rebuildWidgets();
+            // Keep a surviving input instead of accepting vanilla's automatic focus on the other tab.
+            setFocused(children().contains(focused) ? focused : null);
+        } else {
+            // Catalog-only changes must not disturb the caret or selection in either input.
+            revision = atlas.revision;
+            populate();
+        }
+        if (selected != null) setFocused(selected.findIn(actions));
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }
     @Override public boolean isPauseScreen() { return false; }
 
     @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        super.renderBackground(g, mouseX, mouseY, delta);
+        AtlasUi.dimWorld(g);
         int right = left + wide;
-        g.fill(0, 0, width, height, 0x8807101b);
-        g.fill(left, top, right, top + 139 + visible * ROW, 0xf413202c);
-        int tabX = left + (panoramas ? 8 : 100);
-        g.fill(tabX, top + 25, tabX + 88, top + 27, panoramas ? 0xff55e4c1 : 0xffffc56c);
+        g.renderOutline(currentTab.getX() - 1, top - 1, currentTab.getWidth() + 2, 22, AtlasUi.TEXT);
         var mode = text(atlas.shared ? "shared" : "local");
-        g.drawString(font, mode, right - 9 - font.width(mode), top + 11, 0xffc5e2ed);
+        g.drawString(font, mode, right - font.width(mode), top + 6, AtlasUi.TEXT);
         if (!panoramas && atlas.track != null) {
-            String line = text("recording", atlas.track.name(), (int) atlas.track.length()).getString();
-            g.drawString(font, font.plainSubstrByWidth(line, wide - 18), left + 9, top + 35, 0xffffb647);
+            var line = AtlasUi.progress(font, "recording", atlas.track.name(), (int) atlas.track.length(), actionX - 6);
+            g.drawString(font, line, left, top + 32, MapPaths.ROAD);
         }
         Component status;
         if (panoramas) status = text(importError ? "import_error" : importing ? "importing" : "import_hint");
-        else if (atlas.navigation != null) status = text("route_status", atlas.navigation.name(), atlas.navigation.distance());
+        else if (atlas.navigation != null) status = AtlasUi.progress(font, "route_status",
+                atlas.navigation.name(), atlas.navigation.distance(), wide);
         else status = text(atlas.track == null ? "navigation_hint" : "record_hint");
-        g.drawCenteredString(font, font.plainSubstrByWidth(status.getString(), wide - 12),
-                width / 2, top + 78, importError ? 0xffff967e : 0xffa3bdcc);
-        g.drawString(font, text(panoramas ? "photo_list" : "road_list", matching), left + 9, top + 98, 0xffcce3ee);
+        g.drawCenteredString(font, AtlasUi.fit(font, status.getString(), wide),
+                width / 2, top + 52, importError ? AtlasUi.WARNING : AtlasUi.TEXT);
+        g.drawString(font, text(panoramas ? "photo_list" : "road_list", matching), left, top + 73, AtlasUi.TEXT);
+        int listY = top + LIST_TOP;
+        AtlasUi.panel(g, left, listY, wide, visible * ROW + 2);
         if (rows.isEmpty()) {
-            String key = !atlas.ready ? "loading" : !query.isBlank() ? "no_match" : panoramas ? "empty_photos" : "empty_roads";
-            g.drawCenteredString(font, text(key), width / 2, top + 110 + visible * ROW / 2, 0xffa3bdcc);
+            String key = !atlas.ready ? "loading" : !filter.getValue().isBlank() ? "no_match" : panoramas ? "empty_photos" : "empty_roads";
+            g.drawCenteredString(font, text(key), width / 2, listY - 3 + visible * ROW / 2, AtlasUi.SECONDARY);
         }
         for (int i = 0; i < rows.size(); i++) {
             Entry e = rows.get(i);
-            int y = top + 114 + i * ROW;
-            int available = wide - (panoramas ? 124 : 160);
-            boolean hover = mouseX >= left + 7 && mouseX < left + 17 + available && mouseY >= y && mouseY < y + ROW;
-            int color = e.panorama() ? 0xff71e7cf : 0xffffc56c;
-            g.fill(left + 6, y, right - 6, y + 30, hover ? 0xff334e60 : 0xff223644);
-            g.fill(left + 6, y, left + 9, y + 30, color);
-            g.drawString(font, font.plainSubstrByWidth(e.name(), available), left + 14, y + 5, color);
-            String detail = e.author() + " · " + (e.panorama() ? e.first().coords() : text("blocks", (int) e.length()).getString());
-            g.drawString(font, font.plainSubstrByWidth(detail, available), left + 14, y + 17, 0xffb5cfdb);
-            if (hover) {
-                String coords = e.first().coords() + (e.panorama() ? "" : " → " + e.last().coords());
-                setTooltipForNextRenderPass(List.of(Component.literal(e.name()).getVisualOrderText(),
-                        Component.literal(coords).getVisualOrderText()));
+            int y = listY + 1 + i * ROW;
+            int available = wide - (panoramas ? 115 : 150);
+            boolean hover = mouseX > left && mouseX < right - 1 && mouseY >= y && mouseY < y + ROW;
+            boolean focused = getFocused() instanceof Button b && b.getY() == y + 4;
+            if (hover || focused) g.fill(left + 1, y, right - 1, y + ROW, 0xff606060);
+            if (i > 0) g.hLine(left + 1, right - 2, y, 0xff323232);
+            g.drawString(font, AtlasUi.fit(font, e.name(), available), left + 6, y + 4,
+                    panoramas ? AtlasUi.PHOTO : MapPaths.ROAD);
+            String value = e.panorama() ? e.first().coords() : text("blocks", (int) e.length()).getString();
+            String detail = AtlasUi.detail(font, e.author(), " · ", value, available);
+            g.drawString(font, detail, left + 6, y + 16, hover || focused ? AtlasUi.TEXT : AtlasUi.SECONDARY);
+            if (hover && mouseX < left + 6 + available && (!panoramas || font.width(e.name()) > available
+                    || !detail.equals(e.author() + " · " + value))) {
+                int tooltipWidth = width - 32;
+                String coords = AtlasUi.rowCoordinates(font, e, tooltipWidth);
+                setTooltipForNextRenderPass(font.split(AtlasUi.entryInfo(e, coords), tooltipWidth));
             }
         }
-        g.drawCenteredString(font, (page + 1) + "/" + pages, width / 2, top + 121 + visible * ROW, 0xffcce3ee);
+        g.drawCenteredString(font, (page + 1) + " / " + pages, width / 2, top + footerY() + 6, AtlasUi.TEXT);
     }
 }

@@ -179,6 +179,16 @@ public final class ClientAtlas {
 
     Point position() { return Packets.point(mc.player.blockPosition()); }
     Collection<Entry> entries() { return entries.values(); }
+
+    boolean isCurrent() {
+        return this == current && mc.level == level && mc.player != null;
+    }
+
+    // A catalog update can arrive while a list, context menu or confirmation is open.
+    boolean isCurrent(Entry entry) {
+        return isCurrent() && entry.equals(entries.get(entry.id()));
+    }
+
     List<RoadSection> roadSections() {
         if (roadSections == null) roadSections = RoadSection.split(entries.values());
         return roadSections;
@@ -258,7 +268,7 @@ public final class ClientAtlas {
     }
 
     void delete(Entry entry) {
-        if (this != current || !canDelete(entry)) return;
+        if (!isCurrent(entry) || !canDelete(entry)) return;
         if (shared) command(Op.DELETE, entry.id(), "");
         else {
             try {
@@ -291,7 +301,7 @@ public final class ClientAtlas {
     }
 
     boolean canDraw() {
-        return this == current && ready && mc.player != null && mc.level == level && mc.player.isAlive()
+        return isCurrent() && ready && mc.player.isAlive()
                 && (!shared || mc.isLocalServer() || mc.getConnection().hasChannel(DrawRoad.TYPE));
     }
 

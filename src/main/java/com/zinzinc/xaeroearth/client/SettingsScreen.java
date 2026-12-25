@@ -1,10 +1,12 @@
 package com.zinzinc.xaeroearth.client;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.CommonComponents;
 
 import static com.zinzinc.xaeroearth.client.ClientAtlas.text;
 
@@ -18,32 +20,38 @@ final class SettingsScreen extends Screen {
     }
 
     @Override protected void init() {
-        int left = width / 2 - 130;
-        addRenderableWidget(filterButton(left, height / 2 - 34, 260));
-        addRenderableWidget(infoButton(left, height / 2 - 8, 260));
+        int center = width / 2;
+        int y = height / 2 - 10;
+        addRenderableWidget(filterButton(center - 155, y, 150));
+        addRenderableWidget(infoButton(center + 5, y, 150));
         addRenderableWidget(Button.builder(text("back"), b -> onClose())
-                .bounds(left, height / 2 + 25, 260, 20).build());
+                .bounds(center - 100, y + 36, 200, 20).build());
+    }
+
+    private static CycleButton.Builder<Boolean> toggle(boolean value) {
+        return CycleButton.booleanBuilder(CommonComponents.OPTION_ON.copy().withStyle(ChatFormatting.GREEN),
+                CommonComponents.OPTION_OFF.copy().withStyle(ChatFormatting.RED)).withInitialValue(value);
     }
 
     static CycleButton<Boolean> filterButton(int x, int y, int width) {
         var settings = ClientSettings.current();
-        return CycleButton.onOffBuilder(settings.panoramaFilter())
+        return toggle(settings.panoramaFilter())
                 .withTooltip(value -> Tooltip.create(text("filter_help")))
                 .create(x, y, width, 20, text("setting_filter"), (button, value) -> settings.setPanoramaFilter(value));
     }
 
     static CycleButton<Boolean> infoButton(int x, int y, int width) {
         var settings = ClientSettings.current();
-        return CycleButton.onOffBuilder(settings.panoramaInfo())
+        return toggle(settings.panoramaInfo())
                 .withTooltip(value -> Tooltip.create(text("info_help")))
                 .create(x, y, width, 20, text("setting_info"), (button, value) -> settings.setPanoramaInfo(value));
     }
 
     @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        g.fill(0, 0, width, height, 0xff0d1822);
-        g.fill(width / 2 - 145, height / 2 - 75, width / 2 + 145, height / 2 + 58, 0xf413202c);
-        g.drawCenteredString(font, title, width / 2, height / 2 - 63, 0xffe8fbff);
-        g.drawCenteredString(font, text("settings_hint"), width / 2, height / 2 - 49, 0xff9ebdca);
+        super.renderBackground(g, mouseX, mouseY, delta);
+        AtlasUi.dimWorld(g);
+        g.drawCenteredString(font, title, width / 2, height / 2 - 52, AtlasUi.TEXT);
+        g.drawCenteredString(font, text("settings_hint"), width / 2, height / 2 - 36, 0xffdddddd);
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }

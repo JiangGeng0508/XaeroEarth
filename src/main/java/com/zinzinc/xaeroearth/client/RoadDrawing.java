@@ -5,6 +5,7 @@ import com.zinzinc.xaeroearth.model.Entry;
 import com.zinzinc.xaeroearth.model.Point;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -19,6 +20,7 @@ import static com.zinzinc.xaeroearth.client.ClientAtlas.text;
 
 /** One unsaved polyline, scoped to the map screen and the dimension where drawing began. */
 public final class RoadDrawing {
+    private static final int BAR_WIDTH = 280;
     private final Screen map;
     private final ClientAtlas atlas = ClientAtlas.current();
     private final List<Point> vertices = new ArrayList<>();
@@ -31,7 +33,7 @@ public final class RoadDrawing {
     public RoadDrawing(Screen map, Point start) {
         this.map = map;
         undo = Button.builder(text("undo"), b -> undo()).size(46, 20).build();
-        save = Button.builder(text("save_road"), b -> save()).size(66, 20).build();
+        save = Button.builder(text("save_road"), b -> save(GLFW.GLFW_KEY_UNKNOWN)).size(66, 20).build();
         cancel = Button.builder(text("draw_cancel"), b -> cancel()).size(48, 20).build();
         append(start);
     }
@@ -104,7 +106,7 @@ public final class RoadDrawing {
     public boolean key(int key) {
         switch (key) {
             case GLFW.GLFW_KEY_ESCAPE -> cancel();
-            case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER -> save();
+            case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER -> save(key);
             case GLFW.GLFW_KEY_BACKSPACE -> undo();
             case GLFW.GLFW_KEY_Z -> {
                 if (!Screen.hasControlDown()) return false;
@@ -116,7 +118,7 @@ public final class RoadDrawing {
     }
 
     private boolean overBar(double x, double y) {
-        return Math.abs(x - map.width / 2) <= 142 && y <= 47;
+        return Math.abs(x - map.width / 2) <= BAR_WIDTH / 2 && y <= 47;
     }
 
     void render(GuiGraphics g, MapProjection projection, int x, int y, int bx, int by, int bz, float delta) {
@@ -138,10 +140,10 @@ public final class RoadDrawing {
         lines.flush();
         int cx = map.width / 2;
         var font = Minecraft.getInstance().font;
-        g.fill(cx - 142, 4, cx + 142, 47, 0xf0102533);
-        g.drawString(font, text("draw_stats", vertices.size(), (int) length), cx - 136, 14, 0xff64ffe0);
+        AtlasUi.panel(g, cx - BAR_WIDTH / 2, 4, BAR_WIDTH, 43);
+        g.drawString(font, text("draw_stats", vertices.size(), (int) length), cx - 134, 14, MapPaths.ROAD);
         g.drawCenteredString(font, text(full ? "draw_limit" : "draw_help"), cx, 33,
-                full ? 0xffffad81 : 0xffe3fff9);
+                full ? AtlasUi.WARNING : AtlasUi.TEXT);
         undo.active = !vertices.isEmpty();
         save.active = vertices.size() > 1;
         undo.setPosition(cx - 32, 8);
@@ -161,30 +163,46 @@ public final class RoadDrawing {
         }, text("draw_discard"), text("draw_stats", vertices.size(), (int) length)));
     }
 
-    private void save() {
+    private void save(int openingKey) {
         held = false;
-        if (vertices.size() > 1) Minecraft.getInstance().setScreen(new NameScreen());
+        if (vertices.size() > 1) Minecraft.getInstance().setScreen(new NameScreen(openingKey, atlas.shared));
     }
 
-    private final class NameScreen extends Screen {
+    class NameScreen extends Screen {
+        private final Button back, confirm;
+        private EditBox input;
+        private int openingKey;
         private boolean failed;
 
-        NameScreen() { super(text("save_road")); }
-
-        @Override protected void init() {
-            int left = width / 2 - 120, top = height / 2;
-            var input = new EditBox(font, left, top - 13, 240, 18, text("name_hint"));
-            input.setMaxLength(Entry.NAME_LENGTH);
-            input.setHint(text("name_hint"));
-            input.setValue(name);
-            input.setResponder(value -> name = value);
-            setInitialFocus(addRenderableWidget(input));
-            addRenderableWidget(Button.builder(text("back"), b -> onClose()).bounds(left, top + 25, 86, 20).build());
-            addRenderableWidget(Button.builder(text(atlas.shared ? "draw_share" : "save_local"), b -> submit())
-                    .bounds(left + 92, top + 25, 148, 20).build());
+        NameScreen(int openingKey, boolean shared) {
+            super(text("save_road"));
+            this.openingKey = openingKey;
+            back = Button.builder(text("back"), b -> onClose()).size(86, 20).build();
+            confirm = Button.builder(text(shared ? "draw_share" : "save_local"), b -> submit()).size(148, 20).build();
         }
 
-        private void submit() {
+        @Override protected void init() {
+            input = addRenderableWidget(new EditBox(font, 240, 18, text("name_hint")));
+            input.setMaxLength(Entry.NAME_LENGTH);
+            input.setHint(text("name_hint").copy().withStyle(ChatFormatting.GRAY));
+            input.setValue(name);
+            input.setResponder(value -> name = value);
+            addRenderableWidget(back);
+            addRenderableWidget(confirm);
+            repositionElements();
+        }
+
+        @Override protected void setInitialFocus() { setInitialFocus(input); }
+
+        @Override protected void repositionElements() {
+            int left = width / 2 - 120, top = height / 2;
+            input.setPosition(left, top - 13);
+            back.setPosition(left, top + 25);
+            confirm.setPosition(left + 92, top + 25);
+        }
+
+        void submit() {
+            if (minecraft.screen != this) return;
             Point start = vertices.getFirst();
             String label = Entry.clean(name);
             if (label.isEmpty()) label = text("road").getString() + " " + start.x() + ", " + start.z();
@@ -195,21 +213,36 @@ public final class RoadDrawing {
         }
 
         @Override public void renderBackground(GuiGraphics g, int x, int y, float delta) {
+            super.renderBackground(g, x, y, delta);
+            AtlasUi.dimWorld(g);
             int cx = width / 2, cy = height / 2;
-            g.fill(0, 0, width, height, 0x9907101b);
-            g.fill(cx - 134, cy - 51, cx + 134, cy + 56, 0xf4102533);
-            g.drawCenteredString(font, title, cx, cy - 37, 0xffe8fbff);
+            g.drawCenteredString(font, title, cx, cy - 37, AtlasUi.TEXT);
             g.drawCenteredString(font, failed ? text("invalid_road") : text("draw_stats", vertices.size(), (int) length),
-                    cx, cy + 11, failed ? 0xffffad81 : 0xff64ffe0);
+                    cx, cy + 11, failed ? AtlasUi.WARNING : MapPaths.ROAD);
         }
 
         @Override public boolean keyPressed(int key, int scan, int mods) {
-            if (key != GLFW.GLFW_KEY_ENTER && key != GLFW.GLFW_KEY_KP_ENTER) return super.keyPressed(key, scan, mods);
-            submit();
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+                // Holding Enter on the map must not also confirm sharing the drawing.
+                if (key == openingKey) return true;
+                if (getFocused() == input && confirm.active && confirm.visible) {
+                    submit();
+                    return true;
+                }
+            }
+            return super.keyPressed(key, scan, mods);
+        }
+
+        @Override public boolean keyReleased(int key, int scan, int mods) {
+            if (key == GLFW.GLFW_KEY_UNKNOWN || key != openingKey) return super.keyReleased(key, scan, mods);
+            openingKey = GLFW.GLFW_KEY_UNKNOWN;
             return true;
         }
 
-        @Override public void onClose() { minecraft.setScreen(atlas == ClientAtlas.current() ? map : null); }
+        @Override public void onClose() {
+            if (minecraft.screen == this) minecraft.setScreen(atlas == ClientAtlas.current() ? map : null);
+        }
+
         @Override public boolean isPauseScreen() { return false; }
     }
 }

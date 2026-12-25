@@ -4,6 +4,7 @@ import com.zinzinc.xaeroearth.model.MapPick;
 import com.zinzinc.xaeroearth.model.Point;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -21,7 +22,6 @@ import static com.zinzinc.xaeroearth.client.MapPaths.ROAD;
 
 public final class MapOverlay {
     private static final ResourceLocation ICON = ResourceLocation.fromNamespaceAndPath("xaeroearth", "textures/gui/atlas.png");
-    private static final int PIN = 0xff65ffe1;
 
     private MapOverlay() {}
 
@@ -52,16 +52,23 @@ public final class MapOverlay {
                                int x, int y, int z, double scale, Consumer<Point> draw) {
         ClientAtlas atlas = ClientAtlas.current();
         if (!matches(atlas, dim)) return;
+        Predicate<Screen> open = screen -> Minecraft.getInstance().screen == screen;
         var pick = pick(atlas, x, y, z, scale);
         if (pick != null) {
-            if (pick.entry().panorama()) add(map, options, "view", parent -> atlas.view(parent, pick.entry()));
-            add(map, options, pick.entry().panorama() ? "navigate_photo" : "navigate_road",
-                    parent -> atlas.navigate(pick.point(), pick.entry().name()));
+            // Keep the original pick even if another marker later covers the same position.
+            var entry = pick.entry();
+            var current = open.and(screen -> atlas.isCurrent(entry));
+            if (entry.panorama()) add(map, options, "view", current, parent -> atlas.view(parent, entry));
+            add(map, options, entry.panorama() ? "navigate_photo" : "navigate_road", current,
+                    parent -> atlas.navigate(pick.point(), entry.name()));
         }
-        add(map, options, "navigate_here", parent -> atlas.navigateMap(x, y, z));
+        add(map, options, "navigate_here", open.and(screen -> atlas.isCurrent()),
+                parent -> atlas.navigateMap(x, y, z));
         if (atlas.canDraw()) {
             Point start = RoadDrawing.point(atlas, x, y, z);
-            if (start != null) add(map, options, "draw_here", parent -> draw.accept(start));
+            if (start != null) {
+                add(map, options, "draw_here", open.and(screen -> atlas.canDraw()), parent -> draw.accept(start));
+            }
         }
     }
 
@@ -70,9 +77,12 @@ public final class MapOverlay {
         return MapPick.at(atlas.entries(), x, height, z, scale / Minecraft.getInstance().getWindow().getGuiScale());
     }
 
-    private static void add(IRightClickableElement map, List<RightClickOption> options, String key, Consumer<Screen> action) {
-        options.add(new RightClickOption("xaeroearth." + key, Style.EMPTY.withColor(PIN & 0xffffff), options.size(), map) {
-            @Override public void onAction(Screen screen) { action.accept(screen); }
+    static void add(IRightClickableElement map, List<RightClickOption> options, String key,
+                    Predicate<Screen> available, Consumer<Screen> action) {
+        options.add(new RightClickOption("xaeroearth." + key, Style.EMPTY.withColor(AtlasUi.PHOTO & 0xffffff), options.size(), map) {
+            @Override public void onAction(Screen screen) {
+                if (screen == map && available.test(screen)) action.accept(screen);
+            }
         });
     }
 
@@ -100,7 +110,7 @@ public final class MapOverlay {
             boolean selected = hover != null && hover.entry() == entry;
             g.fill(px - 6, py - 5, px + 6, py + 5, OUTLINE);
             g.fill(px - 3, py - 6, px + 2, py - 4, OUTLINE);
-            g.fill(px - 5, py - 4, px + 5, py + 4, selected ? 0xffffffff : PIN);
+            g.fill(px - 5, py - 4, px + 5, py + 4, selected ? AtlasUi.TEXT : AtlasUi.PHOTO);
             g.fill(px - 2, py - 2, px + 2, py + 2, OUTLINE);
         }
         if (atlas.navigation != null) {
@@ -111,11 +121,11 @@ public final class MapOverlay {
         }
         if (hover != null) {
             var font = Minecraft.getInstance().font;
-            String label = font.plainSubstrByWidth(hover.entry().name() + " · " + hover.point().coords(), g.guiWidth() - 32);
+            String label = AtlasUi.detail(font, hover.entry().name(), " · ", hover.point().coords(), g.guiWidth() - 32);
             int tx = Math.min(mouseX + 10, g.guiWidth() - font.width(label) - 6);
             int ty = Math.max(3, mouseY - 17);
             g.fill(tx - 3, ty - 3, tx + font.width(label) + 3, ty + 11, OUTLINE);
-            g.drawString(font, label, tx, ty, hover.entry().panorama() ? PIN : ROAD);
+            g.drawString(font, label, tx, ty, hover.entry().panorama() ? AtlasUi.PHOTO : ROAD);
         }
         g.pose().popPose();
         if (drawing != null) drawing.render(g, map, mouseX, mouseY, blockX, blockY, blockZ, delta);

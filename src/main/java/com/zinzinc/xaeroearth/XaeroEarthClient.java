@@ -21,7 +21,7 @@ public final class XaeroEarthClient {
         bus.addListener((RegisterKeyMappingsEvent event) -> event.register(open));
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> ClientAtlas.reset());
-        NeoForge.EVENT_BUS.addListener(NavigationHud::render);
+        bus.addListener(NavigationHud::register);
     }
 
     private void tick(ClientTickEvent.Post event) {
