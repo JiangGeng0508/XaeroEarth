@@ -70,6 +70,38 @@ class PanoramaScreenTest {
         assertEquals(-1, PanoramaScreen.markerIndex(links.visible(0, -48, 75, 320, 240), center.id()));
     }
 
+    @Test void pressingBeforeRedrawRejectsChangesEvenWhenTheTargetKeepsItsId() {
+        var id = center.id();
+        var owner = center.owner();
+        var author = center.author();
+        var name = center.name();
+        var time = center.created();
+        var points = center.points();
+        for (Entry changed : List.of(
+                new Entry(id, owner, author, name, time, List.of(new Point(1, 64, 28))),
+                new Entry(id, owner, author, "Tower", time, points),
+                new Entry(id, owner, "Rin", name, time, points),
+                new Entry(id, UUID.randomUUID(), author, name, time, points),
+                new Entry(id, owner, author, name, time + 1, points))) {
+            var hits = new PanoramaLinks(origin, List.of(changed)).visible(0, 0, 75, 320, 240);
+            assertEquals(0, PanoramaScreen.markerIndex(hits, id));
+            assertFalse(PanoramaScreen.stillVisible(center, hits), changed::toString);
+            assertTrue(PanoramaScreen.stillVisible(changed, hits));
+        }
+    }
+
+    @Test void pressingAfterReloadFollowsAnEqualRecordAcrossSlotsButNeverItsReplacement() {
+        var copy = new Entry(center.id(), center.owner(), center.author(), center.name(), center.created(), center.points());
+        var refreshed = new PanoramaLinks(origin, List.of(left, copy, right));
+        var turned = refreshed.visible(24, 0, 75, 320, 240);
+        assertTrue(PanoramaScreen.stillVisible(center, turned));
+        assertFalse(PanoramaScreen.stillVisible(left, turned));
+        var replacement = new Entry(UUID.randomUUID(), center.owner(), center.author(), center.name(),
+                center.created(), center.points());
+        var hits = new PanoramaLinks(origin, List.of(replacement)).visible(0, 0, 75, 320, 240);
+        assertFalse(PanoramaScreen.stillVisible(center, hits));
+    }
+
     @Test void catalogRefreshUsesIdEvenWithIdenticalNamesAndLocations() {
         var refreshed = new Entry(center.id(), center.owner(), "Rin", "New name", 42, center.points());
         var updated = new PanoramaLinks(origin, List.of(refreshed, right));

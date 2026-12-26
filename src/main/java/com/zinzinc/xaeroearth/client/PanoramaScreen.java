@@ -93,7 +93,7 @@ final class PanoramaScreen extends Screen {
             for (int i = 0; i < markers.length; i++) {
                 int slot = i;
                 visible[i] = null;
-                markers[i] = addRenderableWidget(Button.builder(text("view"), b -> visit(visible[slot]))
+                markers[i] = addRenderableWidget(Button.builder(text("view"), b -> visit(b, slot))
                         .bounds(0, 0, PanoramaLinks.WIDTH, PanoramaLinks.HEIGHT).build());
                 markers[i].visible = false;
             }
@@ -142,18 +142,22 @@ final class PanoramaScreen extends Screen {
 
     void failed() { failed = true; }
 
-    private void visit(PanoramaLinks.Link link) {
-        if (link == null || atlas != ClientAtlas.current()) return;
-        // Input or a catalog update can invalidate a button before the next render.
-        var hits = visibleLinks();
-        int index = markerIndex(hits, link.entry().id());
-        if (index < 0) return;
-        atlas.view(parent, hits.get(index).link().entry());
+    private void visit(Button button, int slot) {
+        // Rebuilding the screen can assign the same slot to a new button.
+        if (minecraft.screen != this || !children().contains(button) || !atlas.isCurrent()) return;
+        var shown = visible[slot];
+        if (shown == null || !stillVisible(shown.entry(), visibleLinks())) return;
+        atlas.view(parent, shown.entry());
         if (minecraft.screen instanceof PanoramaScreen next) {
             next.yaw = yaw;
             next.pitch = pitch;
             next.fov = fov;
         }
+    }
+
+    // Focus follows the UUID, but a press must open the exact record shown before the next render.
+    static boolean stillVisible(Entry target, List<PanoramaLinks.Marker> hits) {
+        return hits.stream().anyMatch(hit -> target.equals(hit.link().entry()));
     }
 
     private int focusedMarker() {
