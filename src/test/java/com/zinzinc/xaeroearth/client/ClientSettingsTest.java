@@ -11,21 +11,30 @@ import static org.junit.jupiter.api.Assertions.*;
 class ClientSettingsTest {
     @TempDir Path game;
 
-    @Test void optionsDefaultToOnAndPersistIndependently() {
+    @Test void panoramaOptionsDefaultToOnAndVoiceIsOptIn() {
         Path file = game.resolve("config/xaeroearth-client.json");
         var settings = new ClientSettings(file);
         assertTrue(settings.panoramaFilter());
         assertTrue(settings.panoramaInfo());
+        assertFalse(settings.navigationVoice());
         assertFalse(Files.exists(file));
 
         settings.setPanoramaInfo(false);
+        settings.setNavigationVoice(true);
         settings = new ClientSettings(file);
         assertTrue(settings.panoramaFilter());
         assertFalse(settings.panoramaInfo());
+        assertTrue(settings.navigationVoice());
 
         settings.setPanoramaFilter(false);
         settings.setPanoramaInfo(true);
         settings = new ClientSettings(file);
+        assertFalse(settings.panoramaFilter());
+        assertTrue(settings.panoramaInfo());
+        assertTrue(settings.navigationVoice());
+        settings.setNavigationVoice(false);
+        settings = new ClientSettings(file);
+        assertFalse(settings.navigationVoice());
         assertFalse(settings.panoramaFilter());
         assertTrue(settings.panoramaInfo());
         assertFalse(Files.exists(file.resolveSibling("xaeroearth-client.json.tmp")));
@@ -37,10 +46,12 @@ class ClientSettingsTest {
         var settings = new ClientSettings(file);
         assertTrue(settings.panoramaFilter());
         assertFalse(settings.panoramaInfo());
+        assertFalse(settings.navigationVoice());
 
-        Files.writeString(file, "{\"panoramaFilter\":false,\"panoramaInfo\":\"bad\"}");
+        Files.writeString(file, "{\"panoramaFilter\":false,\"panoramaInfo\":\"bad\",\"navigationVoice\":\"true\"}");
         settings = new ClientSettings(file);
         assertFalse(settings.panoramaFilter());
         assertTrue(settings.panoramaInfo());
+        assertFalse(settings.navigationVoice());
     }
 }

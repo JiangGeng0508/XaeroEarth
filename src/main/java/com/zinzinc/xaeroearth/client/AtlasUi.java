@@ -1,8 +1,13 @@
 package com.zinzinc.xaeroearth.client;
 
 import com.zinzinc.xaeroearth.model.Entry;
+import com.zinzinc.xaeroearth.model.RoadWidth;
+import java.util.Locale;
+import java.util.function.Consumer;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
 import net.minecraft.network.chat.Component;
 import org.joml.Vector2i;
@@ -15,6 +20,16 @@ final class AtlasUi {
     static final int WARNING = 0xffffad81;
 
     private AtlasUi() {}
+
+    static Component widthLabel(RoadWidth width) {
+        return ClientAtlas.text("width_" + width.name().toLowerCase(Locale.ROOT));
+    }
+
+    static CycleButton<RoadWidth> widthButton(int width, RoadWidth initial, Consumer<RoadWidth> change) {
+        return CycleButton.builder(AtlasUi::widthLabel).withValues(RoadWidth.values()).withInitialValue(initial)
+                .withTooltip(value -> Tooltip.create(ClientAtlas.text("width_help")))
+                .create(0, 0, width, 20, ClientAtlas.text("road_width"), (button, value) -> change.accept(value));
+    }
 
     static void dimWorld(GuiGraphics g) {
         g.fill(0, 0, g.guiWidth(), g.guiHeight(), 0x66000000);

@@ -7,6 +7,7 @@ import com.zinzinc.xaeroearth.model.DrawnRoad;
 import com.zinzinc.xaeroearth.model.Entry;
 import com.zinzinc.xaeroearth.model.PhotoTransfer;
 import com.zinzinc.xaeroearth.model.Point;
+import com.zinzinc.xaeroearth.model.RoadWidth;
 import com.zinzinc.xaeroearth.server.AtlasServer;
 import io.netty.buffer.ByteBufInputStream;
 import io.netty.buffer.ByteBufOutputStream;
@@ -37,7 +38,7 @@ public final class Packets {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         // Keep client references inside the handler bodies so a dedicated server never loads client classes.
-        var registrar = event.registrar("1").optional();
+        var registrar = event.registrar("2").optional();
         registrar.playToServer(Command.TYPE, Command.CODEC,
                 (msg, ctx) -> AtlasServer.command((ServerPlayer) ctx.player(), msg));
         registrar.playToServer(DrawRoad.TYPE, DrawRoad.CODEC,
@@ -67,7 +68,20 @@ public final class Packets {
         return new Point(buf.readInt(), buf.readInt(), buf.readInt());
     }
 
-    public record Command(ResourceLocation dimension, Op op, UUID id, String name) implements CustomPacketPayload {
+    private static RoadWidth readWidth(FriendlyByteBuf buf) {
+        try {
+            return RoadWidth.fromId(buf.readUnsignedByte());
+        } catch (IllegalArgumentException ex) {
+            throw new DecoderException(ex);
+        }
+    }
+
+    public record Command(ResourceLocation dimension, Op op, UUID id, String name, RoadWidth roadWidth)
+            implements CustomPacketPayload {
+        public Command(ResourceLocation dimension, Op op, UUID id, String name) {
+            this(dimension, op, id, name, RoadWidth.STANDARD);
+        }
+
         public static final Type<Command> TYPE = packet("command");
         static final StreamCodec<FriendlyByteBuf, Command> CODEC = StreamCodec.ofMember(Command::write, Command::read);
         @Override public Type<Command> type() { return TYPE; }
@@ -77,14 +91,23 @@ public final class Packets {
             buf.writeEnum(op);
             buf.writeUUID(id);
             buf.writeUtf(name, Entry.NAME_LENGTH);
+            if (op == Op.START) buf.writeByte(roadWidth.id());
         }
 
         private static Command read(FriendlyByteBuf buf) {
-            return new Command(buf.readResourceLocation(), buf.readEnum(Op.class), buf.readUUID(), buf.readUtf(Entry.NAME_LENGTH));
+            var dim = buf.readResourceLocation();
+            var op = buf.readEnum(Op.class);
+            return new Command(dim, op, buf.readUUID(), buf.readUtf(Entry.NAME_LENGTH),
+                    op == Op.START ? readWidth(buf) : RoadWidth.STANDARD);
         }
     }
 
-    public record DrawRoad(ResourceLocation dimension, String name, List<Point> vertices) implements CustomPacketPayload {
+    public record DrawRoad(ResourceLocation dimension, String name, List<Point> vertices, RoadWidth roadWidth)
+            implements CustomPacketPayload {
+        public DrawRoad(ResourceLocation dimension, String name, List<Point> vertices) {
+            this(dimension, name, vertices, RoadWidth.STANDARD);
+        }
+
         public static final Type<DrawRoad> TYPE = packet("draw_road");
         static final StreamCodec<FriendlyByteBuf, DrawRoad> CODEC = StreamCodec.ofMember(DrawRoad::write, DrawRoad::read);
         @Override public Type<DrawRoad> type() { return TYPE; }
@@ -94,6 +117,7 @@ public final class Packets {
             buf.writeUtf(name, Entry.NAME_LENGTH);
             buf.writeVarInt(vertices.size());
             for (Point p : vertices) writePoint(buf, p);
+            buf.writeByte(roadWidth.id());
         }
 
         private static DrawRoad read(FriendlyByteBuf buf) {
@@ -103,7 +127,7 @@ public final class Packets {
             if (count < 2 || count > DrawnRoad.MAX_VERTICES) throw new DecoderException("Invalid road vertex count");
             var vertices = new ArrayList<Point>(count);
             for (int i = 0; i < count; i++) vertices.add(readPoint(buf));
-            return new DrawRoad(dim, name, List.copyOf(vertices));
+            return new DrawRoad(dim, name, List.copyOf(vertices), readWidth(buf));
         }
     }
 
@@ -142,14 +166,19 @@ public final class Packets {
                     if (total > AtlasStore.MAX_SAMPLES) throw new DecoderException("Too many samples");
                     list.add(entry);
                 }
-            } catch (IOException e) {
+            } catch (IOException | IllegalArgumentException e) {
                 throw new DecoderException(e);
             }
             return new Catalog(dim, reset, operator, removed, list);
         }
     }
 
-    public record Survey(ResourceLocation dimension, State state, Point point, String name) implements CustomPacketPayload {
+    public record Survey(ResourceLocation dimension, State state, Point point, String name, RoadWidth roadWidth)
+            implements CustomPacketPayload {
+        public Survey(ResourceLocation dimension, State state, Point point, String name) {
+            this(dimension, state, point, name, RoadWidth.STANDARD);
+        }
+
         public static final Type<Survey> TYPE = packet("survey");
         static final StreamCodec<FriendlyByteBuf, Survey> CODEC = StreamCodec.ofMember(Survey::write, Survey::read);
         @Override public Type<Survey> type() { return TYPE; }
@@ -159,10 +188,14 @@ public final class Packets {
             buf.writeEnum(state);
             writePoint(buf, point);
             buf.writeUtf(name, Entry.NAME_LENGTH);
+            if (state == State.START) buf.writeByte(roadWidth.id());
         }
 
         private static Survey read(FriendlyByteBuf buf) {
-            return new Survey(buf.readResourceLocation(), buf.readEnum(State.class), readPoint(buf), buf.readUtf(Entry.NAME_LENGTH));
+            var dim = buf.readResourceLocation();
+            var state = buf.readEnum(State.class);
+            return new Survey(dim, state, readPoint(buf), buf.readUtf(Entry.NAME_LENGTH),
+                    state == State.START ? readWidth(buf) : RoadWidth.STANDARD);
         }
     }
 

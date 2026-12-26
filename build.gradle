@@ -131,6 +131,10 @@ dependencies {
 // Exercise the actual Minecraft and Netty wire codecs without launching a client.
 sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
 sourceSets.test.runtimeClasspath += sourceSets.main.compileClasspath
+// Without a running client, Language only loads the default translation resource.
+tasks.named('processTestResources', ProcessResources) {
+    from('src/main/resources/assets/xaeroearth/lang/en_us.json') { into 'assets/minecraft/lang' }
+}
 test {
     useJUnitPlatform()
     // Minecraft configures Log4j relative to the working directory.

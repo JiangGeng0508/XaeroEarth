@@ -87,14 +87,17 @@ public final class NavigationHud {
         int x = center - width / 2;
         AtlasUi.panel(g, x, top, width, NAV_HEIGHT);
         g.vLine(x + 31, top, top + 31, 0xff606060);
-        var pose = g.pose();
-        pose.pushPose();
-        pose.translate(x + 16, top + 16, 0);
-        double direction = atlas.position().bearing(nav.target()) - mc.player.getYRot();
-        pose.mulPose(Axis.ZP.rotationDegrees((float) direction));
-        g.fill(-1, -7, 2, 9, 0xff80f4fa);
-        for (int i = 0; i < 7; i++) g.fill(-i, -10 + i, i + 1, -9 + i, 0xff80f4fa);
-        pose.popPose();
+        var origin = nav.arrowOrigin();
+        if (origin.horizontalSquared(nav.target()) > 0) {
+            var pose = g.pose();
+            pose.pushPose();
+            pose.translate(x + 16, top + 16, 0);
+            double direction = origin.bearing(nav.target()) - mc.player.getYRot();
+            pose.mulPose(Axis.ZP.rotationDegrees((float) direction));
+            g.fill(-1, -7, 2, 9, 0xff80f4fa);
+            for (int i = 0; i < 7; i++) g.fill(-i, -10 + i, i + 1, -9 + i, 0xff80f4fa);
+            pose.popPose();
+        }
         String key = "nav." + nav.instruction().name().toLowerCase(Locale.ROOT);
         g.drawString(font, line(font, key, nav.turnIn(), nav.street(), width - 44), x + 37, top + 5, AtlasUi.TEXT);
         g.drawString(font, line(font, "blocks", nav.distance(), nav.name(), width - 44),

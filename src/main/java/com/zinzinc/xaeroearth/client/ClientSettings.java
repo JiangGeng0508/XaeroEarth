@@ -25,22 +25,24 @@ final class ClientSettings {
     private final Path path;
     private boolean panoramaFilter = true;
     private boolean panoramaInfo = true;
+    private boolean navigationVoice;
 
     ClientSettings(Path path) {
         this.path = path;
         if (!Files.isRegularFile(path)) return;
         try {
             var object = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
-            panoramaFilter = readOption(object, "panoramaFilter");
-            panoramaInfo = readOption(object, "panoramaInfo");
+            panoramaFilter = readOption(object, "panoramaFilter", panoramaFilter);
+            panoramaInfo = readOption(object, "panoramaInfo", panoramaInfo);
+            navigationVoice = readOption(object, "navigationVoice", navigationVoice);
         } catch (IOException | JsonParseException | IllegalStateException e) {
             XaeroEarth.LOGGER.warn("Could not read XaeroEarth client settings", e);
         }
     }
 
-    private static boolean readOption(JsonObject object, String key) {
+    private static boolean readOption(JsonObject object, String key, boolean fallback) {
         var value = object.get(key);
-        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) return true;
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) return fallback;
         return value.getAsBoolean();
     }
 
@@ -48,6 +50,7 @@ final class ClientSettings {
 
     boolean panoramaFilter() { return panoramaFilter; }
     boolean panoramaInfo() { return panoramaInfo; }
+    boolean navigationVoice() { return navigationVoice; }
 
     void setPanoramaFilter(boolean enabled) {
         panoramaFilter = enabled;
@@ -59,12 +62,18 @@ final class ClientSettings {
         save();
     }
 
+    void setNavigationVoice(boolean enabled) {
+        navigationVoice = enabled;
+        save();
+    }
+
     private void save() {
         try {
             Files.createDirectories(path.getParent());
             var object = new JsonObject();
             object.addProperty("panoramaFilter", panoramaFilter);
             object.addProperty("panoramaInfo", panoramaInfo);
+            object.addProperty("navigationVoice", navigationVoice);
             Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
             Files.writeString(temporary, JSON.toJson(object), StandardCharsets.UTF_8);
             try {

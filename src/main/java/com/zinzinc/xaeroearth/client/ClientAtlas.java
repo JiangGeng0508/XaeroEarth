@@ -9,6 +9,7 @@ import com.zinzinc.xaeroearth.model.PhotoTransfer;
 import com.zinzinc.xaeroearth.model.Photos;
 import com.zinzinc.xaeroearth.model.Point;
 import com.zinzinc.xaeroearth.model.RoadGraph;
+import com.zinzinc.xaeroearth.model.RoadWidth;
 import com.zinzinc.xaeroearth.model.Track;
 import com.zinzinc.xaeroearth.net.Packets;
 import com.zinzinc.xaeroearth.net.Packets.*;
@@ -41,6 +42,8 @@ public final class ClientAtlas {
     private int ticks, nextUpload, nextOpen;
     private UUID pendingView;
     private int samples;
+    private final XaeroTargetPoint xaeroTarget = new XaeroTargetPoint();
+    final NavigationVoice voice = new NavigationVoice();
     int revision;
     boolean ready;
     boolean lastPanoramas = true;
@@ -73,7 +76,12 @@ public final class ClientAtlas {
 
     public static ClientAtlas current() { return current; }
 
-    public static void reset() { current = null; }
+    public static void reset() {
+        if (current == null) return;
+        current.xaeroTarget.clear();
+        current.voice.close();
+        current = null;
+    }
 
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
@@ -81,7 +89,10 @@ public final class ClientAtlas {
             reset();
             return;
         }
-        if (current == null || current.level != mc.level) current = new ClientAtlas(mc.level);
+        if (current == null || current.level != mc.level) {
+            reset();
+            current = new ClientAtlas(mc.level);
+        }
         current.advance();
     }
 
@@ -99,6 +110,7 @@ public final class ClientAtlas {
             navigation.update(position());
             if (navigation.instruction() == Navigation.Instruction.ARRIVED) stop("arrived");
             else if (navigation.instruction() == Navigation.Instruction.DISCONNECTED) stop("disconnected");
+            else voice.update(navigation);
         }
         if (download != null && download.expired(ticks)) download = null;
         if (pendingView != null && ticks >= nextOpen) {
@@ -137,7 +149,9 @@ public final class ClientAtlas {
         graph = null;
         roadSections = null;
         if (navigation != null) {
+            xaeroTarget.clear();
             navigation = new Navigation(graph(), position(), navigation.destination(), navigation.name());
+            setXaeroTarget();
         }
     }
 
@@ -148,7 +162,7 @@ public final class ClientAtlas {
     public static void receive(Survey message) {
         if (!active(message.dimension())) return;
         switch (message.state()) {
-            case START -> current.track = new Track(message.name(), message.point());
+            case START -> current.track = new Track(message.name(), message.point(), message.roadWidth());
             case SAMPLE -> {
                 if (current.track != null) current.track.sample(message.point(), true);
             }
@@ -305,7 +319,7 @@ public final class ClientAtlas {
                 && (!shared || mc.isLocalServer() || mc.getConnection().hasChannel(DrawRoad.TYPE));
     }
 
-    boolean saveDrawing(String name, List<Point> vertices) {
+    boolean saveDrawing(String name, List<Point> vertices, RoadWidth width) {
         if (!canDraw()) return false;
         var points = DrawnRoad.sample(vertices);
         if (points.isEmpty() || vertices.stream().anyMatch(p -> level.isOutsideBuildHeight(p.y()))) return false;
@@ -314,15 +328,16 @@ public final class ClientAtlas {
             return false;
         }
         if (shared) {
-            PacketDistributor.sendToServer(new DrawRoad(dimension, Entry.clean(name), List.copyOf(vertices)));
+            PacketDistributor.sendToServer(new DrawRoad(dimension, Entry.clean(name), List.copyOf(vertices), width));
             return true;
         }
-        return saveLocal(Entry.create(mc.player.getUUID(), mc.player.getGameProfile().getName(), name, points), new byte[0]);
+        return saveLocal(Entry.create(mc.player.getUUID(), mc.player.getGameProfile().getName(), name, points, width),
+                new byte[0]);
     }
 
-    void record(String name) {
-        if (shared) command(Op.START, Packets.NONE, name);
-        else track = new Track(name, position());
+    void record(String name, RoadWidth width) {
+        if (shared) PacketDistributor.sendToServer(new Command(dimension, Op.START, Packets.NONE, Entry.clean(name), width));
+        else track = new Track(name, position(), width);
     }
 
     private void sample(boolean finish) {
@@ -351,7 +366,8 @@ public final class ClientAtlas {
                 notice("too_short");
                 return;
             }
-            var road = Entry.create(mc.player.getUUID(), mc.player.getGameProfile().getName(), track.name(), track.points());
+            var road = Entry.create(mc.player.getUUID(), mc.player.getGameProfile().getName(), track.name(),
+                    track.points(), track.roadWidth());
             if (saveLocal(road, new byte[0])) track = null;
         }
     }
@@ -369,16 +385,30 @@ public final class ClientAtlas {
 
     void navigate(Point destination, String name) {
         mc.setScreen(null);
+        xaeroTarget.clear();
         if (graph().isEmpty()) {
             notice("no_roads");
             return;
         }
         navigation = new Navigation(graph(), position(), destination, name);
+        setXaeroTarget();
+        voice.start(navigation);
+    }
+
+    private void setXaeroTarget() {
+        if (navigation != null && navigation.instruction() != Navigation.Instruction.ARRIVED
+                && navigation.instruction() != Navigation.Instruction.DISCONNECTED) {
+            xaeroTarget.set(navigation.destination(), navigation.name());
+        }
     }
 
     void stop(String key) {
+        xaeroTarget.clear();
         navigation = null;
         revision++;
-        notice(key);
+        // displayClientMessage also forwards overlays to the global narrator.
+        Component message = text(key);
+        mc.gui.setOverlayMessage(message, false);
+        voice.stopped(message);
     }
 }

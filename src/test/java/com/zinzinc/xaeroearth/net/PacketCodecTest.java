@@ -54,6 +54,34 @@ class PacketCodecTest {
         assertThrows(DecoderException.class, () -> roundTrip(DrawRoad.CODEC, new DrawRoad(dim, name, List.of(anchor)), 32767));
     }
 
+    @Test void widthsSurviveRecordingDrawingAndMixedCatalogs() {
+        var entries = new ArrayList<Entry>();
+        entries.add(Entry.create(id, "Dev", name, List.of(anchor)));
+        for (RoadWidth width : RoadWidth.values()) {
+            var start = roundTrip(Command.CODEC, new Command(dim, Op.START, id, name, width), 32767);
+            var track = new Track(start.name(), anchor, start.roadWidth());
+            var reply = new Survey(dim, State.START, anchor, track.name(), track.roadWidth());
+            assertEquals(width, roundTrip(Survey.CODEC, reply, 1048576).roadWidth());
+            track.sample(new Point(123, -60, -450), true);
+            var draw = new DrawRoad(dim, name, track.points(), width);
+            assertEquals(draw, roundTrip(DrawRoad.CODEC, draw, 32767));
+            entries.add(Entry.create(id, "Dev", name, track.points(), track.roadWidth()));
+        }
+        var catalog = new Catalog(dim, true, false, Packets.NONE, entries);
+        assertEquals(catalog, roundTrip(Catalog.CODEC, catalog, 1048576));
+    }
+
+    @Test void rejectsUnknownRoadWidth() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            Command.CODEC.encode(buf, new Command(dim, Op.START, id, name));
+            buf.setByte(buf.writerIndex() - 1, 255);
+            assertThrows(DecoderException.class, () -> Command.CODEC.decode(buf));
+        } finally {
+            buf.release();
+        }
+    }
+
     @Test void maximumAtlasSnapshotFitsClientboundPayloadAndPreservesAllCoordinates() {
         var entries = new ArrayList<Entry>();
         int left = AtlasStore.MAX_SAMPLES;

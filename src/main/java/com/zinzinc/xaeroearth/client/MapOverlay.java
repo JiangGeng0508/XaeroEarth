@@ -121,7 +121,9 @@ public final class MapOverlay {
         }
         if (hover != null) {
             var font = Minecraft.getInstance().font;
-            String label = AtlasUi.detail(font, hover.entry().name(), " · ", hover.point().coords(), g.guiWidth() - 32);
+            String name = hover.entry().name();
+            if (!hover.entry().panorama()) name = AtlasUi.widthLabel(hover.entry().roadWidth()).getString() + " · " + name;
+            String label = AtlasUi.detail(font, name, " · ", hover.point().coords(), g.guiWidth() - 32);
             int tx = Math.min(mouseX + 10, g.guiWidth() - font.width(label) - 6);
             int ty = Math.max(3, mouseY - 17);
             g.fill(tx - 3, ty - 3, tx + font.width(label) + 3, ty + 11, OUTLINE);

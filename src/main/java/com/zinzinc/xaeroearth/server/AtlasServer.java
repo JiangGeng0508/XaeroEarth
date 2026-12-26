@@ -7,6 +7,7 @@ import com.zinzinc.xaeroearth.model.Entry;
 import com.zinzinc.xaeroearth.model.PhotoTransfer;
 import com.zinzinc.xaeroearth.model.Photos;
 import com.zinzinc.xaeroearth.model.Point;
+import com.zinzinc.xaeroearth.model.RoadWidth;
 import com.zinzinc.xaeroearth.model.Track;
 import com.zinzinc.xaeroearth.net.Packets;
 import com.zinzinc.xaeroearth.net.Packets.*;
@@ -102,8 +103,9 @@ public final class AtlasServer {
                 }
                 case START -> {
                     if (session.track != null || !player.isAlive()) return;
-                    session.track = new Track(message.name(), position(player));
-                    survey(player, State.START, session.track.name());
+                    session.track = new Track(message.name(), position(player), message.roadWidth());
+                    PacketDistributor.sendToPlayer(player, new Survey(dimension(player), State.START,
+                            position(player), session.track.name(), session.track.roadWidth()));
                 }
                 case CANCEL -> stop(player, session, "cancelled");
                 case SAVE -> {
@@ -112,7 +114,8 @@ public final class AtlasServer {
                         notice(player, "too_short");
                         return;
                     }
-                    if (publish(player, session, session.track.name(), session.track.points(), new byte[0])) {
+                    if (publish(player, session, session.track.name(), session.track.points(),
+                            session.track.roadWidth(), new byte[0])) {
                         stop(player, session, "saved");
                     }
                 }
@@ -144,8 +147,8 @@ public final class AtlasServer {
     }
 
     private static boolean publish(ServerPlayer player, Session session, String name, List<Point> points,
-                                   byte[] image) throws IOException {
-        Entry entry = Entry.create(player.getUUID(), player.getGameProfile().getName(), name, points);
+                                   RoadWidth width, byte[] image) throws IOException {
+        Entry entry = Entry.create(player.getUUID(), player.getGameProfile().getName(), name, points, width);
         if (!session.store.fits(entry)) {
             notice(player, "full");
             return false;
@@ -171,7 +174,7 @@ public final class AtlasServer {
             return;
         }
         try {
-            if (publish(player, session, message.name(), points, new byte[0])) notice(player, "saved");
+            if (publish(player, session, message.name(), points, message.roadWidth(), new byte[0])) notice(player, "saved");
         } catch (IOException e) {
             XaeroEarth.LOGGER.error("Could not save drawn road", e);
             notice(player, "io_error");
@@ -224,7 +227,9 @@ public final class AtlasServer {
                 return;
             }
             try {
-                if (publish(player, session, transfer.name(), List.of(transfer.anchor()), data)) notice(player, "uploaded");
+                if (publish(player, session, transfer.name(), List.of(transfer.anchor()), RoadWidth.STANDARD, data)) {
+                    notice(player, "uploaded");
+                }
             } catch (IOException e) {
                 XaeroEarth.LOGGER.error("Could not save panorama", e);
                 notice(player, "io_error");

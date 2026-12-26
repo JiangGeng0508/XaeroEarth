@@ -10,10 +10,16 @@ public final class Track {
 
     private final List<Point> points = new ArrayList<>();
     private final String name;
+    private final RoadWidth roadWidth;
     private double length;
 
     public Track(String name, Point start) {
+        this(name, start, RoadWidth.STANDARD);
+    }
+
+    public Track(String name, Point start, RoadWidth roadWidth) {
         this.name = Entry.clean(name);
+        this.roadWidth = java.util.Objects.requireNonNull(roadWidth);
         points.add(start);
     }
 
@@ -49,5 +55,9 @@ public final class Track {
 
     public String name() {
         return name;
+    }
+
+    public RoadWidth roadWidth() {
+        return roadWidth;
     }
 }

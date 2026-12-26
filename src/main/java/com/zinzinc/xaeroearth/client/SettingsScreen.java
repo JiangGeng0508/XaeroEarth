@@ -10,22 +10,25 @@ import net.minecraft.network.chat.CommonComponents;
 
 import static com.zinzinc.xaeroearth.client.ClientAtlas.text;
 
-/** Client-only preferences used by the panorama viewer. */
+/** Client-only panorama and navigation preferences. */
 final class SettingsScreen extends Screen {
     private final Screen parent;
+    private final ClientAtlas atlas;
 
-    SettingsScreen(Screen parent) {
+    SettingsScreen(Screen parent, ClientAtlas atlas) {
         super(text("settings_title"));
         this.parent = parent;
+        this.atlas = atlas;
     }
 
     @Override protected void init() {
         int center = width / 2;
-        int y = height / 2 - 10;
+        int y = height / 2 - 24;
         addRenderableWidget(filterButton(center - 155, y, 150));
         addRenderableWidget(infoButton(center + 5, y, 150));
+        addRenderableWidget(voiceButton(atlas, center - 155, y + 26, 310));
         addRenderableWidget(Button.builder(text("back"), b -> onClose())
-                .bounds(center - 100, y + 36, 200, 20).build());
+                .bounds(center - 100, y + 62, 200, 20).build());
     }
 
     private static CycleButton.Builder<Boolean> toggle(boolean value) {
@@ -47,11 +50,22 @@ final class SettingsScreen extends Screen {
                 .create(x, y, width, 20, text("setting_info"), (button, value) -> settings.setPanoramaInfo(value));
     }
 
+    static CycleButton<Boolean> voiceButton(ClientAtlas atlas, int x, int y, int width) {
+        return toggle(atlas.voice.enabled())
+                .withTooltip(value -> Tooltip.create(text("voice_help")))
+                .create(x, y, width, 20, text(width < 150 ? "voice" : "setting_voice"),
+                        (button, value) -> atlas.voice.setEnabled(value, atlas.navigation));
+    }
+
+    @Override public void tick() {
+        if (!atlas.isCurrent()) minecraft.setScreen(null);
+    }
+
     @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.renderBackground(g, mouseX, mouseY, delta);
         AtlasUi.dimWorld(g);
-        g.drawCenteredString(font, title, width / 2, height / 2 - 52, AtlasUi.TEXT);
-        g.drawCenteredString(font, text("settings_hint"), width / 2, height / 2 - 36, 0xffdddddd);
+        g.drawCenteredString(font, title, width / 2, height / 2 - 66, AtlasUi.TEXT);
+        g.drawCenteredString(font, text("settings_hint"), width / 2, height / 2 - 50, 0xffdddddd);
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }

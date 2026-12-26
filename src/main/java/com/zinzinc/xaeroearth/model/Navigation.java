@@ -12,6 +12,8 @@ public final class Navigation {
     private static final double HEIGHT_TOLERANCE = 3;
     private static final double ARRIVAL_RADIUS = 2.5;
     private static final double END_MARGIN = 3;
+    private static final double ARROW_LOOKAHEAD = 10;
+    private static final double TURN_ANGLE = 48;
 
     private final Point destination;
     private final String name;
@@ -22,10 +24,12 @@ public final class Navigation {
     private double[] remaining;
     private int cursor;
     private Point lastPosition;
+    private Point arrowOrigin;
     private Point target;
     private Instruction instruction;
     private double distance;
     private double turnIn;
+    private Point turn;
     private Point roadStart;
     private boolean following;
     private double exitLimit;
@@ -83,12 +87,38 @@ public final class Navigation {
         return remaining[i] - match.fraction * (remaining[i] - remaining[i + 1]);
     }
 
-    private Match locate(Point player, double movement) {
+    private double turnAngle(int i) {
+        Point corner = path.get(i);
+        Point before = path.get(Math.max(0, i - 2));
+        Point after = path.get(Math.min(path.size() - 1, i + 2));
+        if (before.horizontalSquared(corner) == 0 || corner.horizontalSquared(after) == 0) return 0;
+        return Math.IEEEremainder(corner.bearing(after) - before.bearing(corner), 360);
+    }
+
+    private boolean movingOntoNextLeg(Point previous, Point player, int i) {
+        if (previous.horizontalSquared(player) == 0) return false;
+        double heading = previous.bearing(player);
+        Point corner = path.get(i);
+        double incoming = path.get(Math.max(0, i - 2)).bearing(corner);
+        double outgoing = corner.bearing(path.get(Math.min(path.size() - 1, i + 2)));
+        double difference = Math.abs(Math.IEEEremainder(heading - outgoing, 360));
+        return difference < 90 && difference < Math.abs(Math.IEEEremainder(heading - incoming, 360));
+    }
+
+    private Match locate(Point player, Point previous) {
         Match best = project(player, cursor);
         // A sideways step near a hairpin must not jump to the parallel return road.
+        double movement = previous == null ? 0 : player.distance(previous);
         double maxAdvance = movement * 1.5 + 4;
+        double start = remainingAt(best);
         for (int i = cursor + 1; i < path.size() - 1 && (i < cursor + 8 || best.index == i); i++) {
-            if (following && remaining[cursor] - remaining[i] > maxAdvance && best.index != i) break;
+            if (following && best.index != i) {
+                if (start - remaining[i] > maxAdvance) break;
+                // On the inside of a bend the outgoing road becomes closer several blocks early.
+                // Stay on the approach until we pass the corner or actually turn onto that road.
+                if (best.within(FOLLOW_RADIUS) && Math.abs(turnAngle(i)) >= TURN_ANGLE
+                        && !movingOntoNextLeg(previous, player, i)) break;
+            }
             Match candidate = project(player, i);
             if (candidate.squared() < best.squared()) best = candidate;
         }
@@ -114,10 +144,12 @@ public final class Navigation {
 
     public void update(Point player) {
         if (player.equals(lastPosition)) return;
-        double movement = lastPosition == null ? 0 : player.distance(lastPosition);
+        Point previous = lastPosition;
         lastPosition = player;
+        arrowOrigin = player;
         street = "";
         turnIn = 0;
+        turn = null;
         if (path.isEmpty()) {
             instruction = Instruction.DISCONNECTED;
             target = null;
@@ -134,7 +166,7 @@ public final class Navigation {
             return;
         }
 
-        Match match = locate(player, movement);
+        Match match = locate(player, previous);
         // Hysteresis avoids repeated route changes at the edge of the road. A distant start
         // keeps its access point until a different one actually becomes closer.
         boolean leftRoad = !match.within(FOLLOW_RADIUS);
@@ -146,7 +178,7 @@ public final class Navigation {
                 target = null;
                 return;
             }
-            match = locate(player, 0);
+            match = locate(player, null);
         }
 
         exitLimit = 0;
@@ -176,41 +208,53 @@ public final class Navigation {
             return;
         }
 
-        guide(player, along, match.horizontalSquared);
+        guide(player, along);
     }
 
-    private void guide(Point player, double along, double horizontalSquared) {
-        // Look farther down the road when walking beside it so the arrow keeps a forward component.
+    private void guide(Point player, double along) {
         distance = Math.max(along, player.distance(destination));
         instruction = Instruction.STRAIGHT;
-        double lookAhead = 4 + 2 * Math.sqrt(horizontalSquared);
+        // Use two ordered road samples for the heading. Neither sideways steps nor rounding
+        // the projected position to a block should steer the player back to the centerline.
+        arrowOrigin = path.get(cursor);
         int look = cursor + 1;
-        while (look < path.size() - 1 && along - remaining[look] < lookAhead) look++;
-        target = path.get(look);
+        while (look < path.size() - 1 && along - remaining[look + 1] <= ARROW_LOOKAHEAD) look++;
         for (int i = cursor + 1; i < path.size() - 1; i++) {
             double ahead = along - remaining[i];
             if (ahead > 24) break;
-            Point corner = path.get(i);
-            Point before = path.get(Math.max(0, i - 2));
-            Point after = path.get(Math.min(path.size() - 1, i + 2));
-            double angle = Math.IEEEremainder(corner.bearing(after) - before.bearing(corner), 360);
-            if (Math.abs(angle) >= 48) {
+            double angle = turnAngle(i);
+            if (Math.abs(angle) >= TURN_ANGLE) {
+                Point corner = path.get(i);
                 instruction = angle > 0 ? Instruction.RIGHT : Instruction.LEFT;
+                turn = corner;
                 turnIn = Math.max(0, ahead);
                 street = streets.get(i);
-                if (i < look && player.horizontalSquared(corner) > 1) target = corner;
+                if (ahead <= 1) {
+                    // Switch to the outgoing leg at the same progress on either side of the road.
+                    arrowOrigin = corner;
+                    look = i + 1;
+                } else {
+                    look = Math.min(look, i);
+                }
                 break;
             }
         }
+        // A ladder has no horizontal heading. Look past it, or guide to its base if it ends the road.
+        while (look < path.size() - 1 && arrowOrigin.horizontalSquared(path.get(look)) == 0) look++;
+        target = path.get(look);
+        if (arrowOrigin.horizontalSquared(target) == 0) arrowOrigin = player;
     }
 
     public Point roadStart() { return roadStart; }
     public String name() { return name; }
     public String street() { return street; }
     public Point destination() { return destination; }
+    /** Start of the arrow vector to target(), on the route while following it. */
+    public Point arrowOrigin() { return arrowOrigin; }
     public Point target() { return target; }
     public Instruction instruction() { return instruction; }
     public int distance() { return (int) Math.ceil(distance); }
+    public Point turn() { return turn; }
     public int turnIn() { return (int) Math.ceil(turnIn); }
     public List<Point> roadAhead() {
         return instruction == Instruction.EXIT || instruction == Instruction.ARRIVED

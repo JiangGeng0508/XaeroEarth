@@ -20,7 +20,8 @@ import java.util.UUID;
  * header followed by an optional JPEG. Opening a map never loads the images into memory.
  */
 public final class AtlasStore {
-    private static final int MAGIC = 0x58454101; // XEA, format version 1
+    private static final int MAGIC_V1 = 0x58454101;
+    private static final int MAGIC = 0x58454102; // XEA, format version 2 adds road widths
     public static final int MAX_ENTRIES = 1024;
     public static final int MAX_SAMPLES = 60_000;
     private static final System.Logger LOG = System.getLogger(AtlasStore.class.getName());
@@ -35,7 +36,7 @@ public final class AtlasStore {
         try (var files = Files.newDirectoryStream(directory, "*.xea")) {
             for (Path file : files) {
                 try (var in = open(file)) {
-                    Entry entry = Entry.read(in);
+                    Entry entry = readHeader(in);
                     int size = in.readInt();
                     if (!file.equals(path(entry.id())) || size < 0 || size > Photos.MAX_BYTES ||
                             entry.panorama() != (size > 0) || in.available() != size || !fits(entry)) {
@@ -50,14 +51,15 @@ public final class AtlasStore {
     }
 
     private static DataInputStream open(Path file) throws IOException {
-        var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)));
-        try {
-            if (in.readInt() != MAGIC) throw new IOException("Unknown atlas version");
-            return in;
-        } catch (IOException ex) {
-            in.close();
-            throw ex;
-        }
+        return new DataInputStream(new BufferedInputStream(Files.newInputStream(file)));
+    }
+
+    private static Entry readHeader(DataInputStream in) throws IOException {
+        return switch (in.readInt()) {
+            case MAGIC_V1 -> Entry.read(in, false);
+            case MAGIC -> Entry.read(in);
+            default -> throw new IOException("Unknown atlas version");
+        };
     }
 
     private Path path(UUID id) {
@@ -110,7 +112,7 @@ public final class AtlasStore {
         Entry entry = entries.get(id);
         if (entry == null || !entry.panorama()) throw new IOException("Missing panorama");
         try (var in = open(path(id))) {
-            if (!entry.equals(Entry.read(in))) throw new IOException("Changed header");
+            if (!entry.equals(readHeader(in))) throw new IOException("Changed header");
             int size = in.readInt();
             if (size <= 0 || size > Photos.MAX_BYTES) throw new IOException("Bad image length");
             byte[] data = new byte[size];

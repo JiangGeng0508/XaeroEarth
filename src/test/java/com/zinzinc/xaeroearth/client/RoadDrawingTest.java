@@ -1,7 +1,9 @@
 package com.zinzinc.xaeroearth.client;
 
 import com.zinzinc.xaeroearth.model.Point;
+import com.zinzinc.xaeroearth.model.RoadWidth;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +80,24 @@ class RoadDrawingTest {
         confirm.active = true;
         confirm.visible = false;
         screen.keyPressed(GLFW_KEY_KP_ENTER, 0, 0);
+        assertEquals(0, submissions);
+    }
+
+    @Test void widthChoiceSurvivesReturningToTheMapAndResizing() {
+        var screen = open(GLFW_KEY_UNKNOWN);
+        var selector = (CycleButton<?>) screen.children().get(3);
+        assertEquals(RoadWidth.STANDARD, selector.getValue());
+        assertTrue(selector.mouseScrolled(0, 0, 0, -1));
+        assertEquals(RoadWidth.WIDE, selector.getValue());
+        screen.resize(null, 540, 360);
+        assertEquals(150, selector.getX());
+        assertTrue(selector.getBottom() < ((Button) screen.children().get(1)).getY());
+        screen.onClose();
+        var reopened = open(GLFW_KEY_UNKNOWN);
+        var restored = (CycleButton<?>) reopened.children().get(3);
+        assertEquals(RoadWidth.WIDE, restored.getValue());
+        restored.mouseScrolled(0, 0, 0, -1);
+        assertEquals(RoadWidth.NARROW, restored.getValue());
         assertEquals(0, submissions);
     }
 

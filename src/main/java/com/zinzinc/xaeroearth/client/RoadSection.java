@@ -7,7 +7,7 @@ import java.util.Collection;
 import java.util.List;
 
 /** Cache bounds over immutable road samples so a minimap frame can skip distant sections. */
-record RoadSection(List<Point> points, int minX, int minZ, int maxX, int maxZ) {
+record RoadSection(List<Point> points, float stroke, int minX, int minZ, int maxX, int maxZ) {
     private static final int SEGMENTS = 64;
 
     static List<RoadSection> split(Collection<Entry> entries) {
@@ -26,7 +26,8 @@ record RoadSection(List<Point> points, int minX, int minZ, int maxX, int maxZ) {
                     minZ = Math.min(minZ, p.z());
                     maxZ = Math.max(maxZ, p.z());
                 }
-                sections.add(new RoadSection(points.subList(start, end), minX, minZ, maxX, maxZ));
+                sections.add(new RoadSection(points.subList(start, end), entry.roadWidth().stroke(),
+                        minX, minZ, maxX, maxZ));
             }
         }
         return List.copyOf(sections);

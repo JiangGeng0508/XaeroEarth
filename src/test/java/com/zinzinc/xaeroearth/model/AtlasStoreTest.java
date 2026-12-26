@@ -1,6 +1,7 @@
 package com.zinzinc.xaeroearth.model;
 
 import java.awt.image.BufferedImage;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,6 +46,48 @@ class AtlasStoreTest {
         assertTrue(new AtlasStore(folder.resolve("nether")).entries().isEmpty());
         assertThrows(IOException.class, () -> Photos.decode(new byte[12]));
         assertThrows(IOException.class, () -> Photos.encode(new BufferedImage(2, 3, BufferedImage.TYPE_INT_RGB)));
+    }
+
+    @Test void oldRoadsKeepTheirOriginalStrokeAlongsideNewWidthsAndPhotos() throws IOException {
+        var points = List.of(start, new Point(-25, 71, 90));
+        var legacy = Entry.create(owner, "Kuro", "旧路", points);
+        var photo = Entry.create(owner, "Kuro", "View", List.of(start));
+        byte[] image = {12, 34, 56};
+        writeVersionOne(legacy, new byte[0]);
+        writeVersionOne(photo, image);
+        var store = new AtlasStore(folder);
+        assertEquals(RoadWidth.STANDARD, store.get(legacy.id()).roadWidth());
+        assertArrayEquals(image, store.image(photo.id()));
+        for (RoadWidth width : RoadWidth.values()) {
+            var road = Entry.create(owner, "Kuro", "Road", points, width);
+            store.add(road, new byte[0]);
+        }
+        var reopened = new AtlasStore(folder);
+        assertEquals(5, reopened.entries().size());
+        for (Entry entry : store.entries()) assertEquals(entry, reopened.get(entry.id()));
+        assertArrayEquals(image, reopened.image(photo.id()));
+    }
+
+    // The original format has no width byte between the points and image size.
+    private void writeVersionOne(Entry entry, byte[] image) throws IOException {
+        try (var out = new DataOutputStream(Files.newOutputStream(folder.resolve(entry.id() + ".xea")))) {
+            out.writeInt(0x58454101);
+            for (UUID uuid : List.of(entry.id(), entry.owner())) {
+                out.writeLong(uuid.getMostSignificantBits());
+                out.writeLong(uuid.getLeastSignificantBits());
+            }
+            out.writeUTF(entry.author());
+            out.writeUTF(entry.name());
+            out.writeLong(entry.created());
+            out.writeInt(entry.points().size());
+            for (var point : entry.points()) {
+                out.writeInt(point.x());
+                out.writeInt(point.y());
+                out.writeInt(point.z());
+            }
+            out.writeInt(image.length);
+            out.write(image);
+        }
     }
 
     @Test void boundsChunksAndRejectsMixedOrOutOfOrderTransfers() {

@@ -3,6 +3,7 @@ package com.zinzinc.xaeroearth.client;
 import com.zinzinc.xaeroearth.model.Entry;
 import com.zinzinc.xaeroearth.model.PanoramaImport;
 import com.zinzinc.xaeroearth.model.Point;
+import com.zinzinc.xaeroearth.model.RoadWidth;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Comparator;
@@ -39,9 +40,10 @@ final class AtlasScreen extends Screen {
     private AtlasScreen otherPage;
     private final Map<Button, RowAction> actions = new HashMap<>();
     private List<Entry> rows = List.of();
-    private int left, top, wide, actionX, visible, page, pages, revision, matching;
+    private int left, top, wide, actionX, visible, page, pages, pageCenter, revision, matching;
     private Button currentTab, prev, next;
     private EditBox name, filter;
+    private RoadWidth roadWidth = RoadWidth.STANDARD;
     private boolean importing, importError;
     private boolean ready, recording, navigating;
 
@@ -118,8 +120,11 @@ final class AtlasScreen extends Screen {
             choose.active = available;
             choose.setTooltip(Tooltip.create(text("import_help")));
         } else if (!recording) {
-            button(actionX, 26, wide - actionX, "record", () -> {
-                atlas.record(label("road"));
+            var selector = AtlasUi.widthButton(actionWidth, roadWidth, value -> roadWidth = value);
+            selector.setPosition(left + actionX, top + 26);
+            addRenderableWidget(selector);
+            button(wide - actionWidth, 26, actionWidth, "record", () -> {
+                atlas.record(label("road"), roadWidth);
                 minecraft.setScreen(null);
             }).active = ready;
         } else {
@@ -138,13 +143,20 @@ final class AtlasScreen extends Screen {
             populate();
         });
         int bottom = footerY();
+        // Leave room for both stop and voice while keeping the pager between the side buttons.
+        boolean showStop = !panoramas && navigating;
+        int side = showStop ? Math.min(84, (wide - 120) / 3) : 84;
+        int extra = showStop ? side + 4 : 0;
         if (panoramas) {
-            button(0, bottom, 84, "settings", () -> minecraft.setScreen(new SettingsScreen(this))).active = !importing;
+            button(0, bottom, side, "settings", () -> minecraft.setScreen(new SettingsScreen(this, atlas))).active = !importing;
+        } else {
+            if (navigating) button(0, bottom, side, "stop", () -> atlas.stop("stopped"));
+            addRenderableWidget(SettingsScreen.voiceButton(atlas, left + extra, top + bottom, side));
         }
-        if (!panoramas && navigating) button(0, bottom, 84, "stop", () -> atlas.stop("stopped"));
-        prev = button(wide / 2 - 54, bottom, 22, "prev", () -> { page--; populate(); });
-        next = button(wide / 2 + 32, bottom, 22, "next", () -> { page++; populate(); });
-        button(wide - 84, bottom, 84, "back", this::onClose);
+        pageCenter = (wide + extra) / 2;
+        prev = button(pageCenter - 54, bottom, 22, "prev", () -> { page--; populate(); });
+        next = button(pageCenter + 32, bottom, 22, "next", () -> { page++; populate(); });
+        button(wide - side, bottom, side, "back", this::onClose);
         populate();
     }
 
@@ -303,7 +315,8 @@ final class AtlasScreen extends Screen {
         var mode = text(atlas.shared ? "shared" : "local");
         g.drawString(font, mode, right - font.width(mode), top + 6, AtlasUi.TEXT);
         if (!panoramas && atlas.track != null) {
-            var line = AtlasUi.progress(font, "recording", atlas.track.name(), (int) atlas.track.length(), actionX - 6);
+            String label = AtlasUi.widthLabel(atlas.track.roadWidth()).getString() + " · " + atlas.track.name();
+            var line = AtlasUi.progress(font, "recording", label, (int) atlas.track.length(), actionX - 6);
             g.drawString(font, line, left, top + 32, MapPaths.ROAD);
         }
         Component status;
@@ -330,7 +343,8 @@ final class AtlasScreen extends Screen {
             if (i > 0) g.hLine(left + 1, right - 2, y, 0xff323232);
             g.drawString(font, AtlasUi.fit(font, e.name(), available), left + 6, y + 4,
                     panoramas ? AtlasUi.PHOTO : MapPaths.ROAD);
-            String value = e.panorama() ? e.first().coords() : text("blocks", (int) e.length()).getString();
+            String value = e.panorama() ? e.first().coords()
+                    : AtlasUi.widthLabel(e.roadWidth()).getString() + " · " + text("blocks", (int) e.length()).getString();
             String detail = AtlasUi.detail(font, e.author(), " · ", value, available);
             g.drawString(font, detail, left + 6, y + 16, hover || focused ? AtlasUi.TEXT : AtlasUi.SECONDARY);
             if (hover && mouseX < left + 6 + available && (!panoramas || font.width(e.name()) > available
@@ -340,6 +354,6 @@ final class AtlasScreen extends Screen {
                 setTooltipForNextRenderPass(font.split(AtlasUi.entryInfo(e, coords), tooltipWidth));
             }
         }
-        g.drawCenteredString(font, (page + 1) + " / " + pages, width / 2, top + footerY() + 6, AtlasUi.TEXT);
+        g.drawCenteredString(font, (page + 1) + " / " + pages, left + pageCenter, top + footerY() + 6, AtlasUi.TEXT);
     }
 }

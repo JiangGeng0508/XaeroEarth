@@ -2,9 +2,11 @@ package com.zinzinc.xaeroearth.client;
 
 import com.zinzinc.xaeroearth.model.Entry;
 import com.zinzinc.xaeroearth.model.Point;
+import com.zinzinc.xaeroearth.model.RoadWidth;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -74,5 +76,25 @@ class MapProjectionTest {
         assertEquals(Math.hypot(20, 20), map.radiusInBlocks(), EPSILON);
         var circle = new MinimapView(0.6, 0.8, 2, 40, 40, true, 1).projection(0, 0);
         assertEquals(20, circle.radiusInBlocks(), EPSILON);
+    }
+
+    @Test void everySectionKeepsItsOwnRoadWidthOnBothMaps() {
+        var points = IntStream.rangeClosed(0, 80).mapToObj(i -> new Point(i, 64, 0)).toList();
+        var roads = java.util.Arrays.stream(RoadWidth.values())
+                .map(width -> Entry.create(UUID.randomUUID(), "Dev", "Road", points, width)).toList();
+        var sections = RoadSection.split(roads);
+        assertEquals(List.of(1f, 1f, 1.7f, 1.7f, 3.4f, 3.4f), sections.stream().map(RoadSection::stroke).toList());
+    }
+
+    @Test void minimapPoseDoesNotShrinkRoadsOrRecordingsRelativeToTheWorldMap() {
+        for (int scale : new int[]{1, 2, 3, 4}) {
+            var pose = new Matrix4f().translate(48, 48, 0).scale(1f / scale, 1f / scale, 1);
+            for (RoadWidth width : RoadWidth.values()) {
+                for (float extra : new float[]{0, 0.8f, 1.5f}) {
+                    float stroke = width.stroke() + extra;
+                    assertEquals(stroke, stroke * MapPaths.strokeScale(pose) * pose.m00(), 1e-5);
+                }
+            }
+        }
     }
 }

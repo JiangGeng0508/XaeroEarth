@@ -30,19 +30,32 @@ public record MinimapView(double ps, double pc, double zoom, int halfWidth, int 
                 (int) Math.ceil(pose.m31() + ry) - y);
     }
 
+    private boolean visible(ClientAtlas atlas, ResourceKey<Level> dimension) {
+        return dimension != null && atlas.dimension.equals(dimension.location()) && zoom > 0
+                && halfWidth > 0 && halfHeight > 0;
+    }
+
     public void render(GuiGraphics graphics, Vec3 center, ResourceKey<Level> dimension) {
         var atlas = ClientAtlas.current();
         if (atlas == null || halfWidth <= 0 || halfHeight <= 0) return;
         if (atlas.track != null || atlas.navigation != null) {
             NavigationHud.reserveMinimap(bounds(graphics.pose().last().pose()));
         }
-        if (dimension == null || !atlas.dimension.equals(dimension.location()) || zoom <= 0) return;
+        if (!visible(atlas, dimension)) return;
         // Both the center and the atlas are in this dimension's blocks, including in the Nether.
         var paths = new MapPaths(graphics, projection(center.x, center.z));
         paths.draw(atlas, null);
-        if (atlas.navigation != null && atlas.navigation.target() != null) {
-            paths.direction(atlas.position(), atlas.navigation.target(), scale);
-        }
+        paths.flush();
+    }
+
+    /** Draw only the chevron above radar icons and waypoints. Roads stay underneath. */
+    public void renderDirection(GuiGraphics graphics, Vec3 center, ResourceKey<Level> dimension) {
+        var atlas = ClientAtlas.current();
+        if (atlas == null || !visible(atlas, dimension)) return;
+        var nav = atlas.navigation;
+        if (nav == null || nav.target() == null) return;
+        var paths = new MapPaths(graphics, projection(center.x, center.z));
+        paths.direction(nav.arrowOrigin(), nav.target(), scale);
         paths.flush();
     }
 }

@@ -9,21 +9,32 @@ import java.util.Objects;
 import java.util.UUID;
 
 /** A single point anchors a panorama. Two or more ordered points form a bidirectional road. */
-public record Entry(UUID id, UUID owner, String author, String name, long created, List<Point> points) {
+public record Entry(UUID id, UUID owner, String author, String name, long created, List<Point> points,
+                    RoadWidth roadWidth) {
     public static final int NAME_LENGTH = 32;
     public static final int MAX_POINTS = 4096;
 
     public Entry {
         Objects.requireNonNull(id);
         Objects.requireNonNull(owner);
+        Objects.requireNonNull(roadWidth);
         author = clean(author);
         name = clean(name);
         points = List.copyOf(points);
         if (points.isEmpty() || points.size() > MAX_POINTS) throw new IllegalArgumentException("Invalid path length");
+        if (points.size() == 1 && roadWidth != RoadWidth.STANDARD) throw new IllegalArgumentException("Width on panorama");
+    }
+
+    public Entry(UUID id, UUID owner, String author, String name, long created, List<Point> points) {
+        this(id, owner, author, name, created, points, RoadWidth.STANDARD);
     }
 
     public static Entry create(UUID owner, String author, String name, List<Point> points) {
-        return new Entry(UUID.randomUUID(), owner, author, name, System.currentTimeMillis(), points);
+        return create(owner, author, name, points, RoadWidth.STANDARD);
+    }
+
+    public static Entry create(UUID owner, String author, String name, List<Point> points, RoadWidth width) {
+        return new Entry(UUID.randomUUID(), owner, author, name, System.currentTimeMillis(), points, width);
     }
 
     public static String clean(String value) {
@@ -65,9 +76,14 @@ public record Entry(UUID id, UUID owner, String author, String name, long create
             output.writeInt(point.y());
             output.writeInt(point.z());
         }
+        if (!panorama()) output.writeByte(roadWidth.id());
     }
 
     public static Entry read(DataInput input) throws IOException {
+        return read(input, true);
+    }
+
+    static Entry read(DataInput input, boolean hasRoadWidth) throws IOException {
         UUID id = new UUID(input.readLong(), input.readLong());
         UUID owner = new UUID(input.readLong(), input.readLong());
         String author = input.readUTF(), name = input.readUTF();
@@ -78,6 +94,7 @@ public record Entry(UUID id, UUID owner, String author, String name, long create
         }
         List<Point> points = new ArrayList<>(count);
         for (int i = 0; i < count; i++) points.add(new Point(input.readInt(), input.readInt(), input.readInt()));
-        return new Entry(id, owner, author, name, created, points);
+        RoadWidth width = hasRoadWidth && count > 1 ? RoadWidth.fromId(input.readUnsignedByte()) : RoadWidth.STANDARD;
+        return new Entry(id, owner, author, name, created, points, width);
     }
 }

@@ -11,6 +11,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.lwjgl.glfw.GLFW;
 
 @Mod(value = XaeroEarth.MODID, dist = Dist.CLIENT)
@@ -21,6 +22,7 @@ public final class XaeroEarthClient {
         bus.addListener((RegisterKeyMappingsEvent event) -> event.register(open));
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> ClientAtlas.reset());
+        NeoForge.EVENT_BUS.addListener((GameShuttingDownEvent event) -> ClientAtlas.reset());
         bus.addListener(NavigationHud::register);
     }
 

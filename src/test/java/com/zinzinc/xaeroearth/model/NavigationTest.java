@@ -19,6 +19,11 @@ class NavigationTest {
         return new Navigation(new RoadGraph(List.of(road)), start, end, "Test");
     }
 
+    private static void assertHeading(double expected, Navigation nav) {
+        assertTrue(nav.arrowOrigin().horizontalSquared(nav.target()) > 0);
+        assertEquals(expected, nav.arrowOrigin().bearing(nav.target()), 1e-8);
+    }
+
     @Test void parallelTravelAdvancesOnBothSidesWithoutReturningToSamples() {
         var road = road(IntStream.rangeClosed(0, 40).mapToObj(i -> p(0, 2 * i)).toArray(Point[]::new));
         for (int offset : new int[]{-8, -5, 5, 8}) {
@@ -29,11 +34,116 @@ class NavigationTest {
                 assertEquals(STRAIGHT, nav.instruction());
                 assertEquals(p(0, z), nav.roadStart());
                 assertTrue(nav.target().z() - z > Math.abs(offset));
+                assertHeading(0, nav);
                 assertTrue(nav.distance() <= previous);
                 previous = nav.distance();
             }
             assertEquals((int) Math.ceil(Math.hypot(offset, 30)), nav.distance());
         }
+    }
+
+    @Test void sparseDiagonalFollowsTheRouteInEitherDirectionWithoutRoundingDrift() {
+        var road = road(p(0, 0), p(60, 30));
+        var forward = navigate(road, road.first(), road.last());
+        var reverse = navigate(road, road.last(), road.first());
+        var player = p(33, 11);
+        forward.update(player);
+        reverse.update(player);
+        assertHeading(road.first().bearing(road.last()), forward);
+        assertHeading(road.last().bearing(road.first()), reverse);
+    }
+
+    @Test void steppingSidewaysOnAGentleBendKeepsTheSameHeading() {
+        var road = road(p(0, 0), p(0, 10), p(1, 13), p(3, 16), p(20, 32));
+        var nav = navigate(road, road.first(), road.last());
+        nav.update(p(0, 5));
+        double heading = nav.arrowOrigin().bearing(nav.target());
+        for (int offset : new int[]{-8, 8, 10}) {
+            nav.update(p(offset, 5));
+            assertEquals(p(0, 5), nav.roadStart());
+            assertHeading(heading, nav);
+        }
+    }
+
+    @Test void verticalSectionLooksForTheNextHorizontalDirection() {
+        var road = road(p(0, 0), new Point(0, 76, 0), new Point(20, 76, 0));
+        var nav = navigate(road, road.first(), road.last());
+        assertHeading(-90, nav);
+        nav.update(new Point(2, 70, 0));
+        assertHeading(-90, nav);
+    }
+
+    @Test void verticalEndGuidesToTheLadderOnlyWhileBesideIt() {
+        var road = road(p(0, 0), new Point(0, 76, 0));
+        var nav = navigate(road, p(3, 0), road.last());
+        assertHeading(90, nav);
+        nav.update(new Point(0, 68, 0));
+        assertEquals(0, nav.arrowOrigin().horizontalSquared(nav.target()));
+    }
+
+    @Test void offsetTurnUsesRoadProgressEvenWhenTheCornerIsOffToTheSide() {
+        var road = road(p(0, 0), p(0, 20), p(20, 20));
+        for (int offset : new int[]{0, -8, 8}) {
+            var nav = navigate(road, p(offset, 0), road.last());
+            nav.update(p(offset, 18));
+            assertEquals(LEFT, nav.instruction());
+            assertEquals(2, nav.turnIn());
+            assertHeading(0, nav);
+            nav.update(p(offset, 19));
+            assertEquals(1, nav.turnIn());
+            assertHeading(-90, nav);
+            nav.update(p(offset, 20));
+            assertEquals(STRAIGHT, nav.instruction());
+            assertHeading(-90, nav);
+        }
+    }
+
+    @Test void followingTheInsideEdgeDoesNotSkipEitherTurnOnSampledRoads() {
+        for (int side : new int[]{-1, 1}) {
+            var points = DrawnRoad.sample(List.of(p(0, 0), p(0, 40), p(side * 32, 40)));
+            var road = road(points.toArray(Point[]::new));
+            for (int offset : new int[]{2, 6, 8}) {
+                int x = side * offset;
+                var nav = navigate(road, p(x, 0), road.last());
+                for (int z = 1; z < 40; z++) {
+                    nav.update(p(x, z));
+                    assertEquals(p(0, z), nav.roadStart());
+                    if (z >= 16) {
+                        assertEquals(side == 1 ? LEFT : RIGHT, nav.instruction());
+                        assertEquals(40 - z, nav.turnIn());
+                    }
+                    assertHeading(z < 39 ? 0 : -90 * side, nav);
+                }
+                nav.update(p(x, 40));
+                assertEquals(STRAIGHT, nav.instruction());
+                assertHeading(-90 * side, nav);
+            }
+        }
+    }
+
+    @Test void turningOntoTheOutgoingLegEarlyStillAdvancesWhileBesideIt() {
+        var road = road(p(0, 0), p(0, 30), p(30, 30));
+        var nav = navigate(road, p(0, 0), road.last());
+        nav.update(p(0, 26));
+        nav.update(p(6, 26));
+        assertEquals(p(6, 30), nav.roadStart());
+        assertEquals(STRAIGHT, nav.instruction());
+        assertHeading(-90, nav);
+    }
+
+    @Test void onlyJoinAndExitSteerFromThePlayerEvenNearTheRoadEnd() {
+        var road = road(p(0, 0), p(0, 40));
+        var nav = navigate(road, p(12, 0), p(-10, 40));
+        assertEquals(JOIN, nav.instruction());
+        assertHeading(90, nav);
+        nav.update(p(8, 36));
+        assertEquals(STRAIGHT, nav.instruction());
+        assertHeading(0, nav);
+        nav.update(p(8, 40));
+        assertEquals(EXIT, nav.instruction());
+        assertHeading(90, nav);
+        nav.update(p(3, 42));
+        assertHeading(p(3, 42).bearing(nav.destination()), nav);
     }
 
     @Test void sparseSegmentsUseProjectionAndSeparateJoinAndLeaveThresholds() {

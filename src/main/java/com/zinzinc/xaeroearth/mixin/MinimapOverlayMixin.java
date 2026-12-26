@@ -8,22 +8,34 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Draw before Xaero's own markers. The other render passes do not implement Provider. */
+/** Only the over-map render pass implements Provider. */
 @Pseudo
 @Mixin(targets = "xaero.hud.minimap.element.render.MinimapElementRendererHandler", remap = false)
 abstract class MinimapOverlayMixin {
-    @Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/world/phys/Vec3;F"
-            + "Lcom/mojang/blaze3d/pipeline/RenderTarget;DLnet/minecraft/resources/ResourceKey;)V",
-            at = @At("HEAD"), require = 0)
+    @Unique private static final String XAEROEARTH_RENDER =
+            "render(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/world/phys/Vec3;F"
+            + "Lcom/mojang/blaze3d/pipeline/RenderTarget;DLnet/minecraft/resources/ResourceKey;)V";
+
+    @Inject(method = XAEROEARTH_RENDER, at = @At("HEAD"), require = 0)
     private void xaeroearth$draw(GuiGraphics graphics, Vec3 renderPos, float partialTicks, RenderTarget framebuffer,
                                  double dimensionScale, ResourceKey<Level> dimension, CallbackInfo ci) {
         if (this instanceof MinimapView.Provider provider) {
             var view = provider.xaeroearth$view();
             if (view != null) view.render(graphics, renderPos, dimension);
+        }
+    }
+
+    @Inject(method = XAEROEARTH_RENDER, at = @At("TAIL"), require = 0)
+    private void xaeroearth$direction(GuiGraphics graphics, Vec3 renderPos, float partialTicks, RenderTarget framebuffer,
+                                      double dimensionScale, ResourceKey<Level> dimension, CallbackInfo ci) {
+        if (this instanceof MinimapView.Provider provider) {
+            var view = provider.xaeroearth$view();
+            if (view != null) view.renderDirection(graphics, renderPos, dimension);
         }
     }
 }

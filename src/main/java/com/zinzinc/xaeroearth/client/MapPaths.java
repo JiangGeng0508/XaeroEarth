@@ -16,20 +16,31 @@ final class MapPaths {
     static final int OUTLINE = 0xff102439;
     private final GuiGraphics graphics;
     private final MapProjection map;
+    private final float strokeScale;
     private VertexConsumer buffer;
 
     MapPaths(GuiGraphics graphics, MapProjection map) {
         this.graphics = graphics;
         this.map = map;
+        strokeScale = strokeScale(graphics.pose().last().pose());
+    }
+
+    static float strokeScale(Matrix4f pose) {
+        // Xaero's minimap uses framebuffer pixels. Undo its pose scale for GUI-width strokes
+        // without changing the projected block positions or the minimap's own player marker.
+        return (float) (1 / Math.hypot(pose.m00(), pose.m01()));
     }
 
     void draw(ClientAtlas atlas, Entry highlight) {
         double radius = map.radiusInBlocks();
         var sections = atlas.roadSections();
-        roads(sections, radius, 3.2f, OUTLINE);
-        roads(sections, radius, 1.7f, ROAD);
-        if (highlight != null && !highlight.panorama()) path(highlight.points(), 2.5f, 0xfffff1bd);
-        if (atlas.track != null) path(atlas.track.points(), 2.5f, 0xffff704e);
+        // Outline every road before drawing the fills so junctions stay continuous.
+        roads(sections, radius, 1.5f, OUTLINE);
+        roads(sections, radius, 0, ROAD);
+        if (highlight != null && !highlight.panorama()) {
+            path(highlight.points(), highlight.roadWidth().stroke() + 0.8f, 0xfffff1bd);
+        }
+        if (atlas.track != null) path(atlas.track.points(), atlas.track.roadWidth().stroke() + 0.8f, 0xffff704e);
         var nav = atlas.navigation;
         if (nav == null) return;
         if (nav.instruction() == Navigation.Instruction.EXIT) {
@@ -64,9 +75,11 @@ final class MapPaths {
         buffer.addVertex(pose, x - r, y - r, 0).setColor(color);
     }
 
-    private void roads(List<RoadSection> sections, double radius, float width, int color) {
+    private void roads(List<RoadSection> sections, double radius, float extraWidth, int color) {
         for (var section : sections) {
-            if (section.intersects(map.cameraX(), map.cameraZ(), radius)) path(section.points(), width, color);
+            if (section.intersects(map.cameraX(), map.cameraZ(), radius)) {
+                path(section.points(), section.stroke() + extraWidth, color);
+            }
         }
     }
 
@@ -77,6 +90,7 @@ final class MapPaths {
 
     private void path(List<Point> points, Point first, float width, int color) {
         if (points.size() < 2) return;
+        width *= strokeScale;
         double x = map.x(first), y = map.y(first);
         for (int i = 1; i < points.size(); i++) {
             Point point = points.get(i);
@@ -90,19 +104,20 @@ final class MapPaths {
 
     private void connector(Point a, Point b) {
         // Clip before dashing so even a distant off-road destination has short, distinct dashes.
-        var line = map.clip(map.x(a), map.y(a), map.x(b), map.y(b), 2);
+        float width = 2 * strokeScale;
+        var line = map.clip(map.x(a), map.y(a), map.x(b), map.y(b), width);
         if (line == null) return;
         double x = line.x1(), y = line.y1(), dx = line.x2() - x, dy = line.y2() - y;
-        int count = (int) Math.ceil(Math.hypot(dx, dy) / 7);
+        int count = (int) Math.ceil(Math.hypot(dx, dy) / (7 * strokeScale));
         for (int i = 0; i < count; i++) {
             double start = (double) i / count, end = (i + 0.55) / count;
-            quad(x + start * dx, y + start * dy, x + end * dx, y + end * dy, 2, ROUTE);
+            quad(x + start * dx, y + start * dy, x + end * dx, y + end * dy, width, ROUTE);
         }
     }
 
-    void direction(Point player, Point target, float scale) {
+    void direction(Point origin, Point target, float scale) {
         // A fixed-size chevron stays clear of Xaero's player marker even at low zoom.
-        double dx = map.x(target) - map.x(player), dy = map.y(target) - map.y(player);
+        double dx = map.x(target) - map.x(origin), dy = map.y(target) - map.y(origin);
         double length = Math.hypot(dx, dy);
         if (length == 0) return;
         double size = Math.min(Math.min(map.halfWidth(), map.halfHeight()) / 30, scale * 0.5);
@@ -112,8 +127,8 @@ final class MapPaths {
     }
 
     private void chevron(double u, double v, double width, int color) {
-        quad(16 * u + 5 * v, 16 * v - 5 * u, 22 * u, 22 * v, width, color);
-        quad(16 * u - 5 * v, 16 * v + 5 * u, 22 * u, 22 * v, width, color);
+        quad(20 * u + 5 * v, 20 * v - 5 * u, 26 * u, 26 * v, width, color);
+        quad(20 * u - 5 * v, 20 * v + 5 * u, 26 * u, 26 * v, width, color);
     }
 
     private void quad(double x1, double y1, double x2, double y2, double width, int color) {

@@ -3,12 +3,14 @@ package com.zinzinc.xaeroearth.client;
 import com.zinzinc.xaeroearth.model.DrawnRoad;
 import com.zinzinc.xaeroearth.model.Entry;
 import com.zinzinc.xaeroearth.model.Point;
+import com.zinzinc.xaeroearth.model.RoadWidth;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -29,6 +31,7 @@ public final class RoadDrawing {
     private double lastX, lastY, length;
     private int samples;
     private String name = "";
+    private RoadWidth roadWidth = RoadWidth.STANDARD;
 
     public RoadDrawing(Screen map, Point start) {
         this.map = map;
@@ -131,10 +134,11 @@ public final class RoadDrawing {
             lastY = y;
         }
         var lines = new MapPaths(g, projection);
-        lines.path(vertices, 5, MapPaths.OUTLINE);
-        lines.path(vertices, 3, 0xff64ffe0);
+        float stroke = roadWidth.stroke() + 1.3f;
+        lines.path(vertices, stroke + 2, MapPaths.OUTLINE);
+        lines.path(vertices, stroke, 0xff64ffe0);
         if (!vertices.isEmpty() && cursor != null) {
-            lines.path(List.of(vertices.getLast(), cursor), 2, 0xffe3fff9);
+            lines.path(List.of(vertices.getLast(), cursor), stroke - 1, 0xffe3fff9);
         }
         for (Point p : vertices) lines.marker(p, p == vertices.getFirst() ? 0xffffc462 : 0xff64ffe0);
         lines.flush();
@@ -170,6 +174,7 @@ public final class RoadDrawing {
 
     class NameScreen extends Screen {
         private final Button back, confirm;
+        private CycleButton<RoadWidth> widthButton;
         private EditBox input;
         private int openingKey;
         private boolean failed;
@@ -189,6 +194,7 @@ public final class RoadDrawing {
             input.setResponder(value -> name = value);
             addRenderableWidget(back);
             addRenderableWidget(confirm);
+            widthButton = addRenderableWidget(AtlasUi.widthButton(240, roadWidth, value -> roadWidth = value));
             repositionElements();
         }
 
@@ -196,7 +202,8 @@ public final class RoadDrawing {
 
         @Override protected void repositionElements() {
             int left = width / 2 - 120, top = height / 2;
-            input.setPosition(left, top - 13);
+            input.setPosition(left, top - 39);
+            widthButton.setPosition(left, top - 15);
             back.setPosition(left, top + 25);
             confirm.setPosition(left + 92, top + 25);
         }
@@ -206,7 +213,7 @@ public final class RoadDrawing {
             Point start = vertices.getFirst();
             String label = Entry.clean(name);
             if (label.isEmpty()) label = text("road").getString() + " " + start.x() + ", " + start.z();
-            if (atlas.saveDrawing(label, vertices)) {
+            if (atlas.saveDrawing(label, vertices, roadWidth)) {
                 finished = true;
                 onClose();
             } else failed = true;
@@ -216,7 +223,7 @@ public final class RoadDrawing {
             super.renderBackground(g, x, y, delta);
             AtlasUi.dimWorld(g);
             int cx = width / 2, cy = height / 2;
-            g.drawCenteredString(font, title, cx, cy - 37, AtlasUi.TEXT);
+            g.drawCenteredString(font, title, cx, cy - 59, AtlasUi.TEXT);
             g.drawCenteredString(font, failed ? text("invalid_road") : text("draw_stats", vertices.size(), (int) length),
                     cx, cy + 11, failed ? AtlasUi.WARNING : MapPaths.ROAD);
         }
