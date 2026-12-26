@@ -2,7 +2,7 @@ package com.zinzinc.xaeroearth.client;
 
 import com.mojang.math.Axis;
 import com.zinzinc.xaeroearth.XaeroEarth;
-import java.util.Locale;
+import com.zinzinc.xaeroearth.model.Navigation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -14,7 +14,9 @@ import static com.zinzinc.xaeroearth.client.ClientAtlas.text;
 
 public final class NavigationHud {
     private static final int EDGE = 7, GAP = 2;
-    private static final int RECORD_HEIGHT = 17, NAV_HEIGHT = 32;
+    private static final int RECORD_HEIGHT = 17, NAV_HEIGHT = 26;
+    private static final int TEXT_LEFT = 28, PADDING = 6, TURN_GAP = 12;
+    private static final int CYAN = 0xff80f4fa;
     private static final int MIN_WIDTH = 108, PREFERRED_WIDTH = 160;
     private static ScreenRectangle minimap;
 
@@ -66,12 +68,13 @@ public final class NavigationHud {
         var font = mc.font;
         int margin = Math.min(72, g.guiWidth() / 4);
         int available = g.guiWidth() - 2 * margin;
-        int navWidth = navigating ? Math.min(available, 236) : 0;
+        Cue cue = navigating ? cue(nav.instruction(), nav.distance(), nav.turnIn(), false) : null;
+        int navWidth = navigating ? cue.width(font) : 0;
         int recordWidth = track == null ? 0 : Math.min(available,
                 font.width(text("recording", track.name(), (int) track.length())) + 20);
         int height = navigating ? NAV_HEIGHT : 0;
         if (track != null) height += RECORD_HEIGHT + (navigating ? GAP : 0);
-        var bounds = layout(g.guiWidth(), g.guiHeight(), Math.max(recordWidth, navWidth), height, map);
+        var bounds = layout(g.guiWidth(), g.guiHeight(), Math.min(available, Math.max(recordWidth, navWidth)), height, map);
         int center = bounds.left() + bounds.width() / 2;
         int top = bounds.top();
         if (track != null) {
@@ -83,33 +86,52 @@ public final class NavigationHud {
             top += RECORD_HEIGHT + GAP;
         }
         if (!navigating) return;
+        if (navWidth > bounds.width()) {
+            cue = cue(nav.instruction(), nav.distance(), nav.turnIn(), true);
+            navWidth = cue.width(font);
+        }
+        boolean stacked = !cue.turn.isEmpty() && navWidth > bounds.width();
+        if (stacked) navWidth = TEXT_LEFT + Math.max(font.width(cue.distance), font.width(cue.turn)) + PADDING;
         int width = Math.min(bounds.width(), navWidth);
         int x = center - width / 2;
         AtlasUi.panel(g, x, top, width, NAV_HEIGHT);
-        g.vLine(x + 31, top, top + 31, 0xff606060);
         var origin = nav.arrowOrigin();
         if (origin.horizontalSquared(nav.target()) > 0) {
             var pose = g.pose();
             pose.pushPose();
-            pose.translate(x + 16, top + 16, 0);
+            pose.translate(x + 14, top + NAV_HEIGHT / 2, 0);
             double direction = origin.bearing(nav.target()) - mc.player.getYRot();
             pose.mulPose(Axis.ZP.rotationDegrees((float) direction));
-            g.fill(-1, -7, 2, 9, 0xff80f4fa);
-            for (int i = 0; i < 7; i++) g.fill(-i, -10 + i, i + 1, -9 + i, 0xff80f4fa);
+            g.fill(-1, -7, 2, 9, CYAN);
+            for (int i = 0; i < 7; i++) g.fill(-i, -10 + i, i + 1, -9 + i, CYAN);
             pose.popPose();
         }
-        String key = "nav." + nav.instruction().name().toLowerCase(Locale.ROOT);
-        g.drawString(font, line(font, key, nav.turnIn(), nav.street(), width - 44), x + 37, top + 5, AtlasUi.TEXT);
-        g.drawString(font, line(font, "blocks", nav.distance(), nav.name(), width - 44),
-                x + 37, top + 18, AtlasUi.SECONDARY);
+        int left = x + TEXT_LEFT;
+        int room = width - TEXT_LEFT - PADDING;
+        g.drawString(font, AtlasUi.fit(font, cue.distance, room), left, top + (stacked ? 4 : 9), AtlasUi.TEXT);
+        if (!cue.turn.isEmpty()) {
+            int offset = stacked ? 0 : font.width(cue.distance) + TURN_GAP;
+            g.drawString(font, AtlasUi.fit(font, cue.turn, room - offset),
+                    left + offset, top + (stacked ? 15 : 9), CYAN);
+        }
     }
 
-    static String line(Font font, String key, int distance, String name, int width) {
-        String cue = text(key, distance).getString();
-        if (font.width(cue) > width) cue = text(key + "_short", distance).getString();
-        if (name.isBlank() || font.width(cue) >= width) return AtlasUi.fit(font, cue, width);
-        String prefix = cue + "  ·  ";
-        String suffix = AtlasUi.fit(font, name, width - font.width(prefix));
-        return suffix.isEmpty() || suffix.equals("…") ? cue : prefix + suffix;
+    record Cue(String distance, String turn) {
+        int width(Font font) {
+            return TEXT_LEFT + font.width(distance) + (turn.isEmpty() ? 0 : TURN_GAP + font.width(turn)) + PADDING;
+        }
+    }
+
+    static Cue cue(Navigation.Instruction instruction, int distance, int turnIn, boolean compact) {
+        String suffix = compact ? "_short" : "";
+        String turn = switch (instruction) {
+            case LEFT -> turnIn <= 1 ? text("voice_left_now").getString()
+                    : text("nav.left" + suffix, turnIn).getString();
+            case RIGHT -> turnIn <= 1 ? text("voice_right_now").getString()
+                    : text("nav.right" + suffix, turnIn).getString();
+            case TURN_AROUND -> text("nav.turn_around_short").getString();
+            default -> "";
+        };
+        return new Cue(text("blocks" + suffix, distance).getString(), turn);
     }
 }

@@ -38,28 +38,34 @@ public final class WorldPathRenderer implements WorldPath.Sink {
         buffers.endBatch(type);
     }
 
-    @Override public void line(Vec3 start, Vec3 end) {
-        Vec3 delta = end.subtract(start);
-        Vec3 side = new Vec3(-delta.z, 0, delta.x).normalize();
-        if (side.lengthSqr() == 0) {
+    @Override public void line(Vec3 start, Vec3 end, Vec3 startDirection, Vec3 endDirection) {
+        // Adjacent quads share the same cross-section throughout a bend, including its outline.
+        Vec3 from = side(startDirection);
+        Vec3 to = side(endDirection);
+        if (from.lengthSqr() == 0 && to.lengthSqr() == 0) {
             // A vertical ladder needs faces visible from both horizontal axes.
-            strip(start, end, new Vec3(0.08, 0, 0), 0, CYAN);
-            strip(start, end, new Vec3(0, 0, 0.08), 0, CYAN);
+            Vec3 x = new Vec3(0.08, 0, 0), z = new Vec3(0, 0, 0.08);
+            strip(start, end, x, x, 0, CYAN);
+            strip(start, end, z, z, 0, CYAN);
             return;
         }
-        strip(start, end, side.scale(0.12), 0, OUTLINE);
-        strip(start, end, side.scale(0.075), 0.012, CYAN);
+        strip(start, end, from.scale(0.12), to.scale(0.12), 0, OUTLINE);
+        strip(start, end, from.scale(0.075), to.scale(0.075), 0.012, CYAN);
     }
 
-    private void strip(Vec3 start, Vec3 end, Vec3 side, double lift, int color) {
-        vertex(start.add(side), lift, color);
-        vertex(end.add(side), lift, color);
-        vertex(end.subtract(side), lift, color);
-        vertex(start.subtract(side), lift, color);
+    private static Vec3 side(Vec3 direction) {
+        return new Vec3(-direction.z, 0, direction.x).normalize();
+    }
+
+    private void strip(Vec3 start, Vec3 end, Vec3 from, Vec3 to, double lift, int color) {
+        vertex(start.add(from), lift, color);
+        vertex(end.add(to), lift, color);
+        vertex(end.subtract(to), lift, color);
+        vertex(start.subtract(from), lift, color);
     }
 
     @Override public void arrow(Vec3 center, Vec3 direction) {
-        Vec3 side = new Vec3(-direction.z, 0, direction.x).normalize();
+        Vec3 side = side(direction);
         if (side.lengthSqr() == 0) return;
         // Fade the entire chevron together so it doesn't fill the view as we step over it.
         double distance = camera.distanceTo(center.add(0, HEIGHT, 0));

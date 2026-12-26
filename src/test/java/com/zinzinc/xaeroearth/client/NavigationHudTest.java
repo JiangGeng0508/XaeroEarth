@@ -1,12 +1,37 @@
 package com.zinzinc.xaeroearth.client;
 
+import com.zinzinc.xaeroearth.model.Navigation;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
+import static com.zinzinc.xaeroearth.model.Navigation.Instruction.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationHudTest {
+    @Test void ordinaryTravelShowsOnlyTheRemainingDistanceBesideTheArrow() {
+        for (var instruction : new Navigation.Instruction[]{JOIN, STRAIGHT, EXIT}) {
+            assertEquals(new NavigationHud.Cue("135 blocks", ""), NavigationHud.cue(instruction, 135, 0, false));
+            assertEquals(new NavigationHud.Cue("135 m", ""), NavigationHud.cue(instruction, 135, 0, true));
+        }
+    }
+
+    @Test void turnDistanceIsSeparateFromTheRemainingDistanceEvenOnNarrowScreens() {
+        assertEquals(new NavigationHud.Cue("135 blocks", "Turn left in 12 blocks"),
+                NavigationHud.cue(LEFT, 135, 12, false));
+        assertEquals(new NavigationHud.Cue("84999999 m", "Right in 24 m"),
+                NavigationHud.cue(RIGHT, 84999999, 24, true));
+        assertEquals(new NavigationHud.Cue("135 blocks", "Turn around"),
+                NavigationHud.cue(TURN_AROUND, 135, 0, false));
+    }
+
+    @Test void lastBlockMatchesTheArrowAndSpokenTurnInsteadOfCountingDownToZero() {
+        for (int remaining : new int[]{0, 1}) {
+            assertEquals("Turn left now", NavigationHud.cue(LEFT, 90, remaining, false).turn());
+            assertEquals("Turn right now", NavigationHud.cue(RIGHT, 90, remaining, true).turn());
+        }
+    }
+
     @Test void mapBoundsIncludeTheFrameAndRoundOutwardAtFractionalGuiCoordinates() {
         var view = new MinimapView(0, -1, 4, 86, 86, true, 2);
         var pose = new Matrix4f().translation(45 + 104 / 3f, 104 / 3f, 0).scale(1 / 3f);
