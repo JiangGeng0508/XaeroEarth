@@ -26,6 +26,7 @@ final class ClientSettings {
     private boolean panoramaFilter = true;
     private boolean panoramaInfo = true;
     private boolean navigationVoice;
+    private boolean worldPath;
 
     ClientSettings(Path path) {
         this.path = path;
@@ -35,6 +36,7 @@ final class ClientSettings {
             panoramaFilter = readOption(object, "panoramaFilter", panoramaFilter);
             panoramaInfo = readOption(object, "panoramaInfo", panoramaInfo);
             navigationVoice = readOption(object, "navigationVoice", navigationVoice);
+            worldPath = readOption(object, "worldPath", worldPath);
         } catch (IOException | JsonParseException | IllegalStateException e) {
             XaeroEarth.LOGGER.warn("Could not read XaeroEarth client settings", e);
         }
@@ -51,6 +53,7 @@ final class ClientSettings {
     boolean panoramaFilter() { return panoramaFilter; }
     boolean panoramaInfo() { return panoramaInfo; }
     boolean navigationVoice() { return navigationVoice; }
+    boolean worldPath() { return worldPath; }
 
     void setPanoramaFilter(boolean enabled) {
         panoramaFilter = enabled;
@@ -67,6 +70,11 @@ final class ClientSettings {
         save();
     }
 
+    void setWorldPath(boolean enabled) {
+        worldPath = enabled;
+        save();
+    }
+
     private void save() {
         try {
             Files.createDirectories(path.getParent());
@@ -74,6 +82,7 @@ final class ClientSettings {
             object.addProperty("panoramaFilter", panoramaFilter);
             object.addProperty("panoramaInfo", panoramaInfo);
             object.addProperty("navigationVoice", navigationVoice);
+            object.addProperty("worldPath", worldPath);
             Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
             Files.writeString(temporary, JSON.toJson(object), StandardCharsets.UTF_8);
             try {

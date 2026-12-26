@@ -34,6 +34,7 @@ final class AtlasScreen extends Screen {
     private static final int LIST_TOP = 92;
     private static final int ROW = 28;
     private static final int FOOTER = 28;
+    private static final int STOP_WIDTH = 84;
     private final ClientAtlas atlas;
     private final Screen parent;
     private final boolean panoramas;
@@ -143,15 +144,15 @@ final class AtlasScreen extends Screen {
             populate();
         });
         int bottom = footerY();
-        // Leave room for both stop and voice while keeping the pager between the side buttons.
-        boolean showStop = !panoramas && navigating;
-        int side = showStop ? Math.min(84, (wide - 120) / 3) : 84;
-        int extra = showStop ? side + 4 : 0;
+        // Keep the two navigation toggles in place when a route starts or ends.
+        int side = panoramas ? 84 : Math.min(84, (wide - 120) / 3);
+        int extra = panoramas ? 0 : side + 4;
         if (panoramas) {
             button(0, bottom, side, "settings", () -> minecraft.setScreen(new SettingsScreen(this, atlas))).active = !importing;
         } else {
-            if (navigating) button(0, bottom, side, "stop", () -> atlas.stop("stopped"));
-            addRenderableWidget(SettingsScreen.voiceButton(atlas, left + extra, top + bottom, side));
+            if (navigating) button(wide - STOP_WIDTH, 47, STOP_WIDTH, "stop", () -> atlas.stop("stopped"));
+            addRenderableWidget(SettingsScreen.voiceButton(atlas, left, top + bottom, side));
+            addRenderableWidget(SettingsScreen.worldPathButton(left + extra, top + bottom, side));
         }
         pageCenter = (wide + extra) / 2;
         prev = button(pageCenter - 54, bottom, 22, "prev", () -> { page--; populate(); });
@@ -319,13 +320,14 @@ final class AtlasScreen extends Screen {
             var line = AtlasUi.progress(font, "recording", label, (int) atlas.track.length(), actionX - 6);
             g.drawString(font, line, left, top + 32, MapPaths.ROAD);
         }
+        int statusWidth = !panoramas && navigating ? wide - STOP_WIDTH - 6 : wide;
         Component status;
         if (panoramas) status = text(importError ? "import_error" : importing ? "importing" : "import_hint");
         else if (atlas.navigation != null) status = AtlasUi.progress(font, "route_status",
-                atlas.navigation.name(), atlas.navigation.distance(), wide);
+                atlas.navigation.name(), atlas.navigation.distance(), statusWidth);
         else status = text(atlas.track == null ? "navigation_hint" : "record_hint");
-        g.drawCenteredString(font, AtlasUi.fit(font, status.getString(), wide),
-                width / 2, top + 52, importError ? AtlasUi.WARNING : AtlasUi.TEXT);
+        g.drawCenteredString(font, AtlasUi.fit(font, status.getString(), statusWidth),
+                left + statusWidth / 2, top + 52, importError ? AtlasUi.WARNING : AtlasUi.TEXT);
         g.drawString(font, text(panoramas ? "photo_list" : "road_list", matching), left, top + 73, AtlasUi.TEXT);
         int listY = top + LIST_TOP;
         AtlasUi.panel(g, left, listY, wide, visible * ROW + 2);

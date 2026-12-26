@@ -315,6 +315,13 @@ public final class Navigation {
     public int distance() { return (int) Math.ceil(distance); }
     public Point turn() { return turn; }
     public int turnIn() { return (int) Math.ceil(turnIn); }
+
+    /** Length of the displayed road polyline, starting at the rounded, projected roadStart(). */
+    public double roadDistanceAhead() {
+        if (cursor + 1 >= path.size() || instruction == Instruction.EXIT || instruction == Instruction.ARRIVED) return 0;
+        return roadStart.distance(path.get(cursor + 1)) + remaining[cursor + 1] - remaining[path.size() - 1];
+    }
+
     public List<Point> roadAhead() {
         return instruction == Instruction.EXIT || instruction == Instruction.ARRIVED
                 ? List.of() : path.subList(cursor, path.size());

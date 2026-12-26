@@ -2,6 +2,7 @@ package com.zinzinc.xaeroearth;
 
 import com.zinzinc.xaeroearth.client.ClientAtlas;
 import com.zinzinc.xaeroearth.client.NavigationHud;
+import com.zinzinc.xaeroearth.client.WorldPathRenderer;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -21,6 +22,7 @@ public final class XaeroEarthClient {
     public XaeroEarthClient(IEventBus bus) {
         bus.addListener((RegisterKeyMappingsEvent event) -> event.register(open));
         NeoForge.EVENT_BUS.addListener(this::tick);
+        NeoForge.EVENT_BUS.addListener(WorldPathRenderer::render);
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> ClientAtlas.reset());
         NeoForge.EVENT_BUS.addListener((GameShuttingDownEvent event) -> ClientAtlas.reset());
         bus.addListener(NavigationHud::register);

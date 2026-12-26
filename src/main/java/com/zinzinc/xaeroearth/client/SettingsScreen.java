@@ -26,7 +26,8 @@ final class SettingsScreen extends Screen {
         int y = height / 2 - 24;
         addRenderableWidget(filterButton(center - 155, y, 150));
         addRenderableWidget(infoButton(center + 5, y, 150));
-        addRenderableWidget(voiceButton(atlas, center - 155, y + 26, 310));
+        addRenderableWidget(voiceButton(atlas, center - 155, y + 26, 150));
+        addRenderableWidget(worldPathButton(center + 5, y + 26, 150));
         addRenderableWidget(Button.builder(text("back"), b -> onClose())
                 .bounds(center - 100, y + 62, 200, 20).build());
     }
@@ -55,6 +56,14 @@ final class SettingsScreen extends Screen {
                 .withTooltip(value -> Tooltip.create(text("voice_help")))
                 .create(x, y, width, 20, text(width < 150 ? "voice" : "setting_voice"),
                         (button, value) -> atlas.voice.setEnabled(value, atlas.navigation));
+    }
+
+    static CycleButton<Boolean> worldPathButton(int x, int y, int width) {
+        var settings = ClientSettings.current();
+        return toggle(settings.worldPath())
+                .withTooltip(value -> Tooltip.create(text("world_path_help")))
+                .create(x, y, width, 20, text(width < 150 ? "world_path" : "setting_world_path"),
+                        (button, value) -> settings.setWorldPath(value));
     }
 
     @Override public void tick() {
