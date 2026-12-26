@@ -32,6 +32,24 @@ class RoadGraphTest {
         assertEquals(bridge.points(), graph.route(bridge.first(), bridge.last()));
     }
 
+    @Test void spatialCellsPreserveTheExactConnectionLimitsAcrossZero() {
+        for (int x = -4; x < 0; x++) {
+            for (int z = -4; z < 0; z++) {
+                for (int y = -2; y < 0; y++) {
+                    Point a = new Point(x, y, z);
+                    var first = road(new Point(x, y - 10, z), a);
+                    for (Point b : List.of(new Point(x + 2, y + 1, z + 1), new Point(x - 1, y - 1, z - 2),
+                            new Point(x, y + 1, z), new Point(x + 2, y, z + 2), new Point(x, y + 2, z))) {
+                        var second = road(b, new Point(b.x(), b.y() + 10, b.z()));
+                        var graph = new RoadGraph(List.of(first, second));
+                        boolean linked = Math.abs(a.y() - b.y()) <= 1 && a.horizontalSquared(b) <= 5;
+                        assertEquals(linked, !graph.route(a, b).isEmpty(), () -> a + " to " + b);
+                    }
+                }
+            }
+        }
+    }
+
     @Test void mapDestinationsUseNearbyRoadHeightAndIgnorePhotos() {
         var graph = new RoadGraph(List.of(road(p(0, 0), p(4, 0)), road(new Point(1, 120, 2))));
         assertEquals(p(1, 2), graph.destinationAt(1, 2, 32));
@@ -70,6 +88,35 @@ class RoadGraphTest {
         nav.update(other);
         assertEquals(other, nav.roadAhead().getFirst());
         assertEquals(20, nav.distance());
+    }
+
+    @Test void replanningResumesPastPreviousStartsAndKeepsNamesInTravelOrder() {
+        var branch = Entry.create(UUID.randomUUID(), "Test", "Hill", List.of(p(-30, 0), p(-20, 0), p(-2, 0)));
+        var main = Entry.create(UUID.randomUUID(), "Test", "Main", List.of(p(0, 0), p(0, 10), p(0, 20)));
+        var graph = new RoadGraph(List.of(branch, main, road(p(40, 0), p(40, 10))));
+        var planner = graph.to(main.last());
+        assertEquals(List.of(main.last()), planner.from(main.last()).points());
+        assertEquals(main.points(), planner.from(main.first()).points());
+        assertTrue(planner.replan(p(1, 10), p(0, 10)).isEmpty());
+        var viaBranch = planner.replan(branch.first(), main.first()).orElseThrow();
+        assertEquals(List.of(p(-30, 0), p(-20, 0), p(-2, 0), p(0, 0), p(0, 10), p(0, 20)), viaBranch.points());
+        assertEquals(List.of("Hill", "Hill", "Main", "Main", "Main"), viaBranch.streets());
+        assertTrue(planner.from(p(40, 0)).points().isEmpty());
+        assertEquals(viaBranch, planner.from(branch.first()));
+        assertEquals(List.of("Main", "Main", "Hill", "Hill", "Hill"),
+                graph.plan(main.last(), branch.first()).streets());
+    }
+
+    @Test void aLaterShorterPathWinsEvenWhenTheFirstBranchIsSettled() {
+        var goal = p(0, 0);
+        var near = p(-3, 0);
+        var far = p(5, 0);
+        var start = p(15, 0);
+        var graph = new RoadGraph(List.of(road(goal, near, start), road(goal, far, start)));
+        var planner = graph.to(goal);
+        assertEquals(List.of(near, goal), planner.from(near).points());
+        assertEquals(List.of(start, far, goal), planner.from(start).points());
+        assertEquals(List.of(far, goal), planner.from(far).points());
     }
 
     @Test void samplesTravelNotIdleTimeAndRejectsTeleport() {

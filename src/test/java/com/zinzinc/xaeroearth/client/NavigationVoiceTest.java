@@ -122,6 +122,31 @@ class NavigationVoiceTest {
         }
     }
 
+    @Test void wrongWayWarnsOnceAndResumesTheUpcomingTurnAfterRecovery() {
+        var nav = route(p(0, 0), p(0, 10), p(0, 20), p(0, 30), p(20, 30));
+        nav.update(p(0, 20));
+        try (var voice = new NavigationVoice(settings(), TestNarrator::new, () -> fail("Unexpected warning"))) {
+            voice.setEnabled(true, nav);
+            for (int z : new int[]{19, 18, 16, 15, 14, 15, 14, 16, 17}) {
+                nav.update(p(0, z));
+                voice.update(nav);
+            }
+            assertEquals(List.of("Turn left in 10 blocks", "Wrong way. Turn around.", "Turn left in 14 blocks"), spoken);
+        }
+    }
+
+    @Test void pacingAcrossTheAnnouncementBoundaryAndCornerDoesNotRepeatTheSameTurn() {
+        var nav = route(p(0, 0), p(0, 30), p(20, 30));
+        try (var voice = new NavigationVoice(settings(), TestNarrator::new, () -> fail("Unexpected warning"))) {
+            voice.setEnabled(true, nav);
+            for (int z : new int[]{6, 5, 6, 5, 6, 29, 30, 29, 30}) {
+                nav.update(p(0, z));
+                voice.update(nav);
+            }
+            assertEquals(List.of("Follow the road", "Turn left in 24 blocks", "Turn left now"), spoken);
+        }
+    }
+
     @Test void changingTheDestinationDuringATurnAnnouncesTheNewRoute() {
         try (var voice = new NavigationVoice(settings(), TestNarrator::new, () -> fail("Unexpected warning"))) {
             var first = route(p(0, 0), p(0, 20), p(30, 20));

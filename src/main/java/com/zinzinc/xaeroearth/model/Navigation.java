@@ -4,7 +4,7 @@ import java.util.List;
 
 /** Route progress, independent of the map screen and HUD. */
 public final class Navigation {
-    public enum Instruction { JOIN, STRAIGHT, LEFT, RIGHT, EXIT, ARRIVED, DISCONNECTED }
+    public enum Instruction { JOIN, STRAIGHT, LEFT, RIGHT, TURN_AROUND, EXIT, ARRIVED, DISCONNECTED }
 
     // Horizontal tolerance only. Keep the smaller height check to distinguish stacked roads.
     private static final double JOIN_RADIUS = 8;
@@ -13,15 +13,19 @@ public final class Navigation {
     private static final double ARRIVAL_RADIUS = 2.5;
     private static final double END_MARGIN = 3;
     private static final double ARROW_LOOKAHEAD = 10;
-    private static final double TURN_ANGLE = 48;
+    private static final double TURN_NOTICE = 24;
+    private static final double START_MARGIN = 3.5;
+    private static final double WRONG_WAY_DISTANCE = 5;
+    private static final double RECOVERY_DISTANCE = 2;
 
     private final Point destination;
     private final String name;
-    private final RoadGraph graph;
+    private final RoadGraph.Planner planner;
     private List<Point> path;
     private List<String> streets;
     private String street = "";
     private double[] remaining;
+    private Instruction[] turns;
     private int cursor;
     private Point lastPosition;
     private Point arrowOrigin;
@@ -32,25 +36,33 @@ public final class Navigation {
     private Point turn;
     private Point roadStart;
     private boolean following;
+    private boolean wrongWay;
+    private double directionAnchor;
     private double exitLimit;
 
     public Navigation(RoadGraph graph, Point start, Point destination, String name) {
-        this.graph = graph;
+        this.planner = graph.to(destination);
         this.destination = destination;
         this.name = name;
-        recalculate(start);
+        setRoute(planner.from(start));
         update(start);
     }
 
-    private void recalculate(Point start) {
-        RoadGraph.Route route = graph.plan(start, destination);
+    private void setRoute(RoadGraph.Route route) {
         path = route.points();
         streets = route.streets();
         following = false;
         exitLimit = 0;
         cursor = 0;
         remaining = new double[path.size()];
-        if (path.isEmpty()) return;
+        turns = RouteTurns.detect(path);
+        if (path.isEmpty()) {
+            instruction = Instruction.DISCONNECTED;
+            target = null;
+            roadStart = null;
+            distance = 0;
+            return;
+        }
         remaining[path.size() - 1] = path.getLast().distance(destination);
         for (int i = path.size() - 2; i >= 0; i--) {
             remaining[i] = remaining[i + 1] + path.get(i).distance(path.get(i + 1));
@@ -87,36 +99,48 @@ public final class Navigation {
         return remaining[i] - match.fraction * (remaining[i] - remaining[i + 1]);
     }
 
-    private double turnAngle(int i) {
-        Point corner = path.get(i);
-        Point before = path.get(Math.max(0, i - 2));
-        Point after = path.get(Math.min(path.size() - 1, i + 2));
-        if (before.horizontalSquared(corner) == 0 || corner.horizontalSquared(after) == 0) return 0;
-        return Math.IEEEremainder(corner.bearing(after) - before.bearing(corner), 360);
-    }
-
     private boolean movingOntoNextLeg(Point previous, Point player, int i) {
         if (previous.horizontalSquared(player) == 0) return false;
         double heading = previous.bearing(player);
         Point corner = path.get(i);
-        double incoming = path.get(Math.max(0, i - 2)).bearing(corner);
-        double outgoing = corner.bearing(path.get(Math.min(path.size() - 1, i + 2)));
+        double incoming = path.get(i - 1).bearing(corner);
+        double outgoing = corner.bearing(path.get(i + 1));
         double difference = Math.abs(Math.IEEEremainder(heading - outgoing, 360));
         return difference < 90 && difference < Math.abs(Math.IEEEremainder(heading - incoming, 360));
     }
 
+    private Match backtrack(Point player, Point previous, Match best, double limit) {
+        // Adjacent segments can run parallel for a long way. Bound the projected progress,
+        // not just the sample index, so a step sideways cannot undo a whole hairpin.
+        for (int i = cursor - 1; i >= 0 && remaining[i + 1] <= limit; i--) {
+            Point a = path.get(i), b = path.get(i + 1);
+            double forward = (double) (b.x() - a.x()) * (player.x() - previous.x())
+                    + (double) (b.z() - a.z()) * (player.z() - previous.z());
+            if (a.horizontalSquared(b) == 0) forward = (double) (b.y() - a.y()) * (player.y() - previous.y());
+            if (forward >= 0) break;
+            Match candidate = project(player, i);
+            if (candidate.squared() >= best.squared() || remainingAt(candidate) > limit) break;
+            best = candidate;
+            if (best.fraction > 0) break;
+        }
+        return best;
+    }
+
     private Match locate(Point player, Point previous) {
         Match best = project(player, cursor);
-        // A sideways step near a hairpin must not jump to the parallel return road.
         double movement = previous == null ? 0 : player.distance(previous);
         double maxAdvance = movement * 1.5 + 4;
         double start = remainingAt(best);
+        if (following) {
+            best = backtrack(player, previous, best, start + maxAdvance);
+            if (best.index < cursor) return best;
+        }
         for (int i = cursor + 1; i < path.size() - 1 && (i < cursor + 8 || best.index == i); i++) {
             if (following && best.index != i) {
                 if (start - remaining[i] > maxAdvance) break;
                 // On the inside of a bend the outgoing road becomes closer several blocks early.
                 // Stay on the approach until we pass the corner or actually turn onto that road.
-                if (best.within(FOLLOW_RADIUS) && Math.abs(turnAngle(i)) >= TURN_ANGLE
+                if (best.within(FOLLOW_RADIUS) && turns[i] != null
                         && !movingOntoNextLeg(previous, player, i)) break;
             }
             Match candidate = project(player, i);
@@ -134,12 +158,50 @@ public final class Navigation {
                 (int) Math.round(a.z() + match.fraction * (b.z() - a.z())));
     }
 
-    private boolean beforeStart(Point player) {
-        if (cursor != 0 || path.size() < 2) return false;
+    private double behindStart(Point player, Match match) {
+        if (match.index != 0 || match.fraction > 0 || path.size() < 2) return 0;
         Point a = path.getFirst(), b = path.get(1);
         double dx = b.x() - a.x(), dz = b.z() - a.z();
         double along = (player.x() - a.x()) * dx + (player.z() - a.z()) * dz;
-        return along < -3.5 * Math.hypot(dx, dz);
+        return along < 0 ? -along / Math.hypot(dx, dz) : 0;
+    }
+
+    private boolean extendsApproach(RoadGraph.Route replacement) {
+        // The planner has one settled successor per node. Reaching the old start guarantees
+        // that the entire remaining route is unchanged.
+        int prefix = replacement.points().size() - path.size();
+        return prefix > 0 && replacement.points().get(prefix).equals(path.getFirst());
+    }
+
+    /** Keep the current road within the follow radius unless we can extend it behind the player. */
+    private Match matchRoute(Point player, Point previous) {
+        Match match = locate(player, previous);
+        if (previous == null) return match;
+        boolean leftRoad = !match.within(FOLLOW_RADIUS);
+        boolean returning = exitLimit > 0 && match.squared() > 36;
+        boolean backingPastStart = following && behindStart(player, match) > 0;
+        if (!leftRoad && !returning && !backingPastStart) return match;
+
+        var replacement = planner.replan(player, path.get(match.nearestSample()));
+        if (replacement.isEmpty()) return match;
+        boolean extension = backingPastStart && extendsApproach(replacement.get());
+        if (!extension && !leftRoad && !returning) return match;
+
+        setRoute(replacement.get());
+        if (path.isEmpty()) return null;
+        match = locate(player, null);
+        following = extension;
+        return match;
+    }
+
+    private void updateDirection(double along) {
+        // Allow a few steps of backtracking, then require forward progress to clear the warning.
+        double change = wrongWay ? directionAnchor - along : along - directionAnchor;
+        if (change <= 0) directionAnchor = along;
+        else if (change >= (wrongWay ? RECOVERY_DISTANCE : WRONG_WAY_DISTANCE)) {
+            wrongWay = !wrongWay;
+            directionAnchor = along;
+        }
     }
 
     public void update(Point player) {
@@ -149,12 +211,9 @@ public final class Navigation {
         arrowOrigin = player;
         street = "";
         turnIn = 0;
+        Point previousTurn = turn;
         turn = null;
-        if (path.isEmpty()) {
-            instruction = Instruction.DISCONNECTED;
-            target = null;
-            return;
-        }
+        if (path.isEmpty()) return;
         if (player.squared(destination) <= ARRIVAL_RADIUS * ARRIVAL_RADIUS) {
             instruction = Instruction.ARRIVED;
             distance = 0;
@@ -166,26 +225,15 @@ public final class Navigation {
             return;
         }
 
-        Match match = locate(player, previous);
-        // Hysteresis avoids repeated route changes at the edge of the road. A distant start
-        // keeps its access point until a different one actually becomes closer.
-        boolean leftRoad = !match.within(FOLLOW_RADIUS);
-        boolean returning = exitLimit > 0 && match.squared() > 36;
-        if ((leftRoad || returning) && !graph.stillClosest(player, path.get(match.nearestSample()))) {
-            recalculate(player);
-            if (path.isEmpty()) {
-                instruction = Instruction.DISCONNECTED;
-                target = null;
-                return;
-            }
-            match = locate(player, null);
-        }
+        Match match = matchRoute(player, previous);
+        if (match == null) return;
 
         exitLimit = 0;
         cursor = match.index;
         roadStart = pointOnRoad(match);
         double along = remainingAt(match);
-        boolean nearby = match.within(following ? FOLLOW_RADIUS : JOIN_RADIUS) && !beforeStart(player);
+        double behind = behindStart(player, match);
+        boolean nearby = match.within(following ? FOLLOW_RADIUS : JOIN_RADIUS) && behind <= START_MARGIN;
         double finalLeg = remaining[path.size() - 1];
         // Pass the exit alongside the road. A single access point has no outgoing road
         // direction, so also check whether the player is already heading toward the goal.
@@ -199,6 +247,11 @@ public final class Navigation {
             return;
         }
 
+        if (!following) {
+            wrongWay = false;
+            previousTurn = null;
+            directionAnchor = along + behind;
+        }
         following = nearby && cursor < path.size() - 1;
         street = cursor < streets.size() ? streets.get(cursor) : "";
         if (!following) {
@@ -208,12 +261,13 @@ public final class Navigation {
             return;
         }
 
-        guide(player, along);
+        updateDirection(along + behind);
+        guide(player, along + behind, previousTurn);
     }
 
-    private void guide(Point player, double along) {
+    private void guide(Point player, double along, Point previousTurn) {
         distance = Math.max(along, player.distance(destination));
-        instruction = Instruction.STRAIGHT;
+        instruction = wrongWay ? Instruction.TURN_AROUND : Instruction.STRAIGHT;
         // Use two ordered road samples for the heading. Neither sideways steps nor rounding
         // the projected position to a block should steer the player back to the centerline.
         arrowOrigin = path.get(cursor);
@@ -221,11 +275,16 @@ public final class Navigation {
         while (look < path.size() - 1 && along - remaining[look + 1] <= ARROW_LOOKAHEAD) look++;
         for (int i = cursor + 1; i < path.size() - 1; i++) {
             double ahead = along - remaining[i];
-            if (ahead > 24) break;
-            double angle = turnAngle(i);
-            if (Math.abs(angle) >= TURN_ANGLE) {
+            // Retain an announced turn through small steps back over the notice boundary.
+            if (ahead > TURN_NOTICE + WRONG_WAY_DISTANCE) break;
+            if (turns[i] != null) {
+                if (ahead > TURN_NOTICE && !path.get(i).equals(previousTurn)) break;
+                if (wrongWay) {
+                    look = Math.min(look, i);
+                    break;
+                }
                 Point corner = path.get(i);
-                instruction = angle > 0 ? Instruction.RIGHT : Instruction.LEFT;
+                instruction = turns[i];
                 turn = corner;
                 turnIn = Math.max(0, ahead);
                 street = streets.get(i);

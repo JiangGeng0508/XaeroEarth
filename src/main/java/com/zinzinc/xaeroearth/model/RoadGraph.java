@@ -3,10 +3,10 @@ package com.zinzinc.xaeroearth.model;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.PriorityQueue;
 
 /** A dimension-local, bidirectional graph. Build once per change, not every render tick. */
@@ -19,7 +19,8 @@ public final class RoadGraph {
 
     private record Step(int index, double cost) implements Comparable<Step> {
         @Override public int compareTo(Step other) {
-            return Double.compare(cost, other.cost);
+            int order = Double.compare(cost, other.cost);
+            return order != 0 ? order : Integer.compare(index, other.index);
         }
     }
 
@@ -43,20 +44,36 @@ public final class RoadGraph {
                 previous = index;
             }
         }
-        // Sampling is about every two blocks. Join adjacent traces, but keep flyovers separate.
+        connectNeighbors();
+    }
+
+    private record Cell(int x, int y, int z) {
+        static Cell at(int x, int y, int z) {
+            return new Cell(Math.floorDiv(x, 4), Math.floorDiv(y, 2), Math.floorDiv(z, 4));
+        }
+    }
+
+    private void connectNeighbors() {
+        // The 5 x 3 x 5 search box spans exactly two cells on each axis, including at
+        // negative coordinates. Check only earlier samples and keep the exact bridge test.
+        Map<Cell, List<Integer>> cells = new HashMap<>();
         for (int i = 0; i < nodes.size(); i++) {
             Point p = nodes.get(i);
-            for (int dx = -2; dx <= 2; dx++) {
-                for (int dz = -2; dz <= 2; dz++) {
-                    if (dx * dx + dz * dz > 5) continue;
-                    for (int dy = -1; dy <= 1; dy++) {
-                        int x = p.x() + dx, z = p.z() + dz, y = p.y() + dy;
-                        if (Math.abs(x) > 30_000_000 || Math.abs(z) > 30_000_000 || Math.abs(y) > 4096) continue;
-                        Integer j = byPosition.get(new Point(x, y, z));
-                        if (j != null && j < i) connect(i, j, "");
+            Cell low = Cell.at(p.x() - 2, p.y() - 1, p.z() - 2);
+            for (int x = low.x; x <= low.x + 1; x++) {
+                for (int z = low.z; z <= low.z + 1; z++) {
+                    for (int y = low.y; y <= low.y + 1; y++) {
+                        var nearby = cells.get(new Cell(x, y, z));
+                        if (nearby == null) continue;
+                        for (int j : nearby) {
+                            Point q = nodes.get(j);
+                            if (Math.abs(p.y() - q.y()) <= 1 && p.horizontalSquared(q) <= 5) connect(i, j, "");
+                        }
                     }
                 }
             }
+            Cell cell = Cell.at(p.x(), p.y(), p.z());
+            cells.computeIfAbsent(cell, key -> new ArrayList<>(4)).add(i);
         }
     }
 
@@ -79,6 +96,7 @@ public final class RoadGraph {
             Point q = nodes.get(i);
             double d = ignoreHeight ? q.horizontalSquared(p) : q.squared(p);
             double h = Math.abs(q.y() - p.y());
+            if (d == 0 && h == 0) return i;
             if (d < distance || d == distance && ignoreHeight && h < heightDistance) {
                 nearest = i;
                 distance = d;
@@ -95,54 +113,80 @@ public final class RoadGraph {
         return node < 0 ? p : new Point(x, nodes.get(node).y(), z);
     }
 
-    boolean stillClosest(Point player, Point access) {
-        int index = nearest(player, false);
-        return index >= 0 && nodes.get(index).equals(access);
-    }
-
-    /** Dijkstra between the closest access points. A disconnected road is never a straight-line route. */
+    /** A disconnected road is never a straight-line route. */
     public List<Point> route(Point start, Point destination) {
         return plan(start, destination).points();
     }
 
     Route plan(Point start, Point destination) {
-        if (nodes.isEmpty()) return Route.EMPTY;
-        int from = nearest(start, false);
-        int to = nearest(destination, false);
-        double[] costs = new double[nodes.size()];
-        Arrays.fill(costs, Double.POSITIVE_INFINITY);
-        costs[from] = 0;
-        int[] parent = new int[nodes.size()];
-        String[] via = new String[nodes.size()];
-        PriorityQueue<Step> open = new PriorityQueue<>();
-        open.add(new Step(from, 0));
-        while (!open.isEmpty()) {
-            Step current = open.remove();
-            int i = current.index;
-            if (current.cost > costs[i]) continue;
-            if (i == to) {
-                List<Point> result = new ArrayList<>();
-                List<String> streets = new ArrayList<>();
-                for (int j = to; ; j = parent[j]) {
-                    result.add(nodes.get(j));
-                    if (j == from) break;
-                    // A junction can bridge a small gap. Announce the next recorded road across it.
-                    streets.add(via[j].isEmpty() && !streets.isEmpty() ? streets.getLast() : via[j]);
-                }
-                Collections.reverse(result);
-                Collections.reverse(streets);
-                return new Route(List.copyOf(result), List.copyOf(streets));
-            }
-            for (Edge step : edges.get(i)) {
-                double cost = costs[i] + step.cost;
-                if (cost < costs[step.index]) {
-                    costs[step.index] = cost;
-                    parent[step.index] = i;
-                    via[step.index] = step.street;
-                    open.add(new Step(step.index, cost));
-                }
-            }
+        return to(destination).from(start);
+    }
+
+    Planner to(Point destination) {
+        return new Planner(nearest(destination, false));
+    }
+
+    /** One lazy reverse Dijkstra search per trip. Roads are bidirectional, so each settled
+     * node knows its shortest path to the goal, even if the player later takes another branch. */
+    final class Planner {
+        private final int goal;
+        private final double[] costs = new double[nodes.size()];
+        private final boolean[] settled = new boolean[nodes.size()];
+        private final int[] next = new int[nodes.size()];
+        private final String[] via = new String[nodes.size()];
+        private final PriorityQueue<Step> open = new PriorityQueue<>();
+
+        private Planner(int goal) {
+            this.goal = goal;
+            if (goal < 0) return;
+            Arrays.fill(costs, Double.POSITIVE_INFINITY);
+            costs[goal] = 0;
+            open.add(new Step(goal, 0));
         }
-        return Route.EMPTY;
+
+        Route from(Point start) {
+            return routeFrom(nearest(start, false));
+        }
+
+        /** No change if the current route still leads through the closest sample. */
+        Optional<Route> replan(Point player, Point access) {
+            int start = nearest(player, false);
+            if (start >= 0 && nodes.get(start).equals(access)) return Optional.empty();
+            return Optional.of(routeFrom(start));
+        }
+
+        private Route routeFrom(int start) {
+            if (start < 0) return Route.EMPTY;
+            while (!settled[start] && !open.isEmpty()) {
+                Step current = open.remove();
+                int i = current.index;
+                if (settled[i]) continue;
+                settled[i] = true;
+                // Expand the start as well. The next query may be just beyond this node.
+                for (Edge edge : edges.get(i)) {
+                    double cost = current.cost + edge.cost;
+                    if (cost < costs[edge.index]) {
+                        costs[edge.index] = cost;
+                        next[edge.index] = i;
+                        via[edge.index] = edge.street;
+                        open.add(new Step(edge.index, cost));
+                    }
+                }
+            }
+            if (!settled[start]) return Route.EMPTY;
+
+            List<Point> result = new ArrayList<>();
+            List<String> streets = new ArrayList<>();
+            for (int i = start; i != goal; i = next[i]) {
+                result.add(nodes.get(i));
+                streets.add(via[i]);
+            }
+            result.add(nodes.get(goal));
+            // A junction can bridge a small gap. Announce the next recorded road across it.
+            for (int i = streets.size() - 2; i >= 0; i--) {
+                if (streets.get(i).isEmpty()) streets.set(i, streets.get(i + 1));
+            }
+            return new Route(List.copyOf(result), List.copyOf(streets));
+        }
     }
 }

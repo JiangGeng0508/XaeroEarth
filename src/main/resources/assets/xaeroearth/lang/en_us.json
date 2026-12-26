@@ -108,11 +108,13 @@
   "xaeroearth.stopped": "Navigation stopped",
   "xaeroearth.nav.join": "Head to the road",
   "xaeroearth.nav.straight": "Follow the road",
+  "xaeroearth.nav.turn_around": "Wrong way. Turn around.",
   "xaeroearth.nav.left": "Turn left in %s blocks",
   "xaeroearth.nav.right": "Turn right in %s blocks",
   "xaeroearth.nav.exit": "Off road · To destination",
   "xaeroearth.nav.join_short": "Join road",
   "xaeroearth.nav.straight_short": "Continue",
+  "xaeroearth.nav.turn_around_short": "Turn around",
   "xaeroearth.nav.left_short": "Left in %s m",
   "xaeroearth.nav.right_short": "Right in %s m",
   "xaeroearth.nav.exit_short": "To goal"

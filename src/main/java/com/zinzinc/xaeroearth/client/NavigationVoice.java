@@ -57,16 +57,16 @@ final class NavigationVoice implements AutoCloseable {
         // Compare with the last spoken distance. Stepping back across a threshold shouldn't repeat it.
         if (instruction == lastInstruction && Objects.equals(navigation.turn(), lastTurn)
                 && turnBucket(turnIn) >= turnBucket(lastTurnIn)) return;
-        // Do not interrupt "turn now" with "follow the road" one step later.
-        boolean justTurned = lastInstruction != null && lastTurn != null && lastTurnIn <= 1
-                && instruction == Navigation.Instruction.STRAIGHT;
+        // Keep the last spoken corner through a short step back across it.
+        if (lastInstruction != null && lastTurn != null && lastTurnIn <= 1
+                && instruction == Navigation.Instruction.STRAIGHT) return;
         lastInstruction = instruction;
         lastTurn = navigation.turn();
         lastTurnIn = turnIn;
-        if (justTurned) return;
         switch (instruction) {
             case JOIN -> speak(text("nav.join"));
             case STRAIGHT -> speak(text("nav.straight"));
+            case TURN_AROUND -> speak(text("nav.turn_around"));
             case LEFT -> speak(turnIn <= 1 ? text("voice_left_now") : text("nav.left", turnIn));
             case RIGHT -> speak(turnIn <= 1 ? text("voice_right_now") : text("nav.right", turnIn));
             case EXIT -> speak(text("voice_exit"));

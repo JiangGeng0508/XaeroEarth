@@ -211,6 +211,103 @@ class NavigationTest {
         assertEquals(JOIN, nav.instruction());
     }
 
+    @Test void backingUpRestoresPassedSamplesAndDistancesWithoutChattering() {
+        var points = DrawnRoad.sample(List.of(p(0, 0), p(0, 40), p(40, 40)));
+        var nav = navigate(road(points.toArray(Point[]::new)), points.getFirst(), points.getLast());
+        for (int z : new int[]{30, 29, 27, 26}) {
+            nav.update(p(0, z));
+            assertEquals(p(0, z), nav.roadStart());
+            assertEquals(80 - z, nav.distance());
+            assertEquals(40 - z, nav.turnIn());
+            assertEquals(LEFT, nav.instruction());
+        }
+        for (int z : new int[]{25, 24, 20, 21, 20}) {
+            nav.update(p(0, z));
+            assertEquals(TURN_AROUND, nav.instruction());
+            assertEquals(p(0, z), nav.roadStart());
+            assertEquals(80 - z, nav.distance());
+            assertNull(nav.turn());
+            assertHeading(0, nav);
+        }
+        nav.update(p(0, 22));
+        assertEquals(LEFT, nav.instruction());
+        assertEquals(18, nav.turnIn());
+        assertEquals(p(0, 22), nav.roadAhead().getFirst());
+    }
+
+    @Test void startingInTheWrongDirectionExtendsTheRoadBehindTheInitialAccessPoint() {
+        var points = DrawnRoad.sample(List.of(p(0, 0), p(0, 80)));
+        var nav = navigate(road(points.toArray(Point[]::new)), p(0, 40), points.getLast());
+        for (int z = 39; z >= 21; z--) {
+            nav.update(p(0, z));
+            assertEquals(z > 35 ? STRAIGHT : TURN_AROUND, nav.instruction(), "z=" + z);
+            assertEquals(80 - z, nav.distance());
+            assertHeading(0, nav);
+        }
+        nav.update(p(0, 23));
+        assertEquals(STRAIGHT, nav.instruction());
+        assertEquals(p(0, 23), nav.roadStart());
+    }
+
+    @Test void retracingACornerRestoresTheApproachWithoutSteeringAwayFromTheRoute() {
+        var road = road(p(0, 0), p(0, 10), p(0, 20), p(8, 20), p(20, 20));
+        var nav = navigate(road, road.first(), road.last());
+        nav.update(p(8, 20));
+        nav.update(p(0, 20));
+        nav.update(p(0, 16));
+        assertEquals(p(0, 16), nav.roadStart());
+        assertEquals(24, nav.distance());
+        assertHeading(0, nav);
+        nav.update(p(0, 18));
+        assertEquals(LEFT, nav.instruction());
+        assertEquals(2, nav.turnIn());
+    }
+
+    @Test void unevenSpacingOnlyAnnouncesTheActualCornerInBothDirections() {
+        var corner = p(0, 20);
+        var road = road(p(0, 0), p(0, 10), p(0, 18), corner, p(12, 20), p(24, 20));
+        var nav = navigate(road, road.first(), road.last());
+        for (int z : new int[]{0, 16, 17, 18, 19}) {
+            nav.update(p(0, z));
+            assertEquals(corner, nav.turn());
+            assertEquals(20 - z, nav.turnIn());
+            assertHeading(z == 19 ? -90 : 0, nav);
+        }
+        var back = navigate(road, road.last(), road.first());
+        assertEquals(RIGHT, back.instruction());
+        assertEquals(corner, back.turn());
+        back.update(corner);
+        assertEquals(STRAIGHT, back.instruction());
+        assertNull(back.turn());
+        assertHeading(180, back);
+    }
+
+    @Test void consecutiveOppositeTurnsStayDistinctOnAShortConnectingStreet() {
+        var road = road(p(0, 0), p(0, 20), p(4, 20), p(4, 40));
+        var nav = navigate(road, road.first(), road.last());
+        assertEquals(LEFT, nav.instruction());
+        assertEquals(p(0, 20), nav.turn());
+        nav.update(p(0, 20));
+        assertEquals(RIGHT, nav.instruction());
+        assertEquals(4, nav.turnIn());
+        assertHeading(-90, nav);
+        nav.update(p(3, 20));
+        assertHeading(0, nav);
+        nav.update(p(4, 20));
+        assertEquals(STRAIGHT, nav.instruction());
+    }
+
+    @Test void aBevelledCornerProducesOneInstruction() {
+        var road = road(p(0, 0), p(0, 10), p(0, 18), p(2, 20), p(10, 20), p(20, 20));
+        var nav = navigate(road, road.first(), road.last());
+        assertEquals(LEFT, nav.instruction());
+        Point turn = nav.turn();
+        assertTrue(turn.equals(p(0, 18)) || turn.equals(p(2, 20)));
+        nav.update(turn);
+        assertEquals(STRAIGHT, nav.instruction());
+        assertNull(nav.turn());
+    }
+
     @Test void lateralStepDoesNotJumpToReturnLegOfHairpin() {
         var road = road(p(0, 0), p(0, 16), p(0, 32), p(6, 32), p(6, 16), p(6, 0));
         var nav = navigate(road, p(0, 0), road.last());
@@ -218,6 +315,19 @@ class NavigationTest {
         nav.update(p(4, 8));
         assertEquals(p(0, 8), nav.roadStart());
         assertTrue(nav.target().z() > 8);
+    }
+
+    @Test void steppingTowardTheApproachCannotUndoALongHairpinOnTheReturnLeg() {
+        var road = road(p(0, 0), p(0, 80), p(6, 4));
+        var nav = navigate(road, road.first(), road.last());
+        nav.update(p(0, 80));
+        nav.update(p(2, 55));
+        nav.update(p(3, 42));
+        int distance = nav.distance();
+        nav.update(p(1, 41));
+        assertEquals(STRAIGHT, nav.instruction());
+        assertTrue(nav.distance() <= distance);
+        assertHeading(p(0, 80).bearing(road.last()), nav);
     }
 
     @Test void nearbyParallelRoadDoesNotStealTheActiveRoute() {
@@ -231,6 +341,8 @@ class NavigationTest {
         nav.update(p(12, 20));
         assertEquals(DISCONNECTED, nav.instruction());
         assertNull(nav.target());
+        assertNull(nav.roadStart());
+        assertEquals(0, nav.distance());
         assertTrue(nav.roadAhead().isEmpty());
     }
 

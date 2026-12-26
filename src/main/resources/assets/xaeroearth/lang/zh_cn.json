@@ -108,11 +108,13 @@
   "xaeroearth.stopped": "导航已结束",
   "xaeroearth.nav.join": "前往道路接入点",
   "xaeroearth.nav.straight": "沿道路前进",
+  "xaeroearth.nav.turn_around": "行进方向相反，请掉头",
   "xaeroearth.nav.left": "前方 %s 格左转",
   "xaeroearth.nav.right": "前方 %s 格右转",
   "xaeroearth.nav.exit": "已离开道路，前往目的地",
   "xaeroearth.nav.join_short": "接入道路",
   "xaeroearth.nav.straight_short": "沿路前进",
+  "xaeroearth.nav.turn_around_short": "请掉头",
   "xaeroearth.nav.left_short": "%s 格后左转",
   "xaeroearth.nav.right_short": "%s 格后右转",
   "xaeroearth.nav.exit_short": "前往目的地"
